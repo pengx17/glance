@@ -71,6 +71,17 @@ public static class D {
 
 function Log([string]$s) { "{0:HH:mm:ss.fff} {1}" -f (Get-Date), $s }
 
+# What the clipboard holds, as a fingerprint only (its formats and a hash of its text): never its words.
+function Clip-Print {
+  $d = [System.Windows.Forms.Clipboard]::GetDataObject()
+  # (Bob's own mark on what it puts back, which keeps it out of the clipboard's history, left out)
+  $formats = if ($d) { ($d.GetFormats($false) | Where-Object { $_ -ne 'ExcludeClipboardContentFromMonitorProcessing' } | Sort-Object) -join ',' } else { '' }
+  $t = [System.Windows.Forms.Clipboard]::GetText()
+  $sha = [Security.Cryptography.SHA256]::Create()
+  $h = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($t))).Replace('-', '').Substring(0, 16)
+  "formats [$formats] text-sha256 $h"
+}
+
 function Bob-Popup([switch]$Say) {
   $bob = Get-Process bob -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "*\Programs\WindowsBob\bob.exe" } | Select-Object -First 1
   if (-not $bob) { if ($Say) { Log "bob is not running" }; return $null }
@@ -139,12 +150,13 @@ $logAt = if (Test-Path $bobLog) { (Get-Item $bobLog).Length } else { 0 }
 $tmp = Join-Path $env:TEMP "windows-bob-drive"
 New-Item -ItemType Directory -Force $tmp | Out-Null
 $words = switch ($Phase) {
-  "chrome" { "Good tools stay out of the way. Select any sentence, press the shortcut, and the translation appears right next to your pointer, while the window you are reading keeps the keyboard and the selection." }
+  "chrome" { "Good tools stay out of the way. Select a sentence in any window, press the shortcut, and its translation shows up right beside your pointer, while the page you are reading keeps the keyboard and the selection." }
   "vscode" { "The quick brown fox jumps over the lazy dog. Clipboard fallback: when UI Automation exposes no selection, Bob copies it and puts your clipboard back." }
   default { "Terminals expose their selection through UI Automation, so Bob reads it without sending Ctrl+C." }
 }
 $started = @()
 $target = $null
+$termRects = $null
 try {
   if ($Phase -eq "chrome") {
     $html = Join-Path $tmp "page.html"
@@ -196,23 +208,30 @@ try {
     Key-To $target ([byte[]](0x11, 0x41))
     Start-Sleep -Milliseconds 300
   } elseif ($Phase -eq "terminal") {
-    # (as a person selects in a terminal: dragged over its first rows with the mouse, where UIA says they are)
+    # (the terminal's own text control, of the window's controls with text: the one showing the words; its first row on
+    # the screen selected through UI Automation, as Windows Terminal lets a reader select)
     $root = [System.Windows.Automation.AutomationElement]::FromHandle($target)
     $cond = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::IsTextPatternAvailableProperty), $true
-    $term = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
-    $tp = $term.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern)
-    $first = $tp.DocumentRange.Clone()
+    $tp = $null
+    foreach ($el in $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)) {
+      $p = $el.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern)
+      if ($p.DocumentRange.GetText(4000) -like "*Terminals expose*") { $tp = $p; Log "terminal text control: $($el.Current.ClassName)"; break }
+    }
+    if (-not $tp) { throw "no text control with the words in the terminal" }
+    $vis = $tp.GetVisibleRanges()
+    $first = if ($vis.Length -gt 0) { $vis[0].Clone() } else { $tp.DocumentRange.Clone() }
     $first.MoveEndpointByRange([System.Windows.Automation.Text.TextPatternRangeEndpoint]::End, $first, [System.Windows.Automation.Text.TextPatternRangeEndpoint]::Start)
     $first.ExpandToEnclosingUnit([System.Windows.Automation.Text.TextUnit]::Line)
-    $lr = $first.GetBoundingRectangles()
-    if ($lr.Length -eq 0) { throw "no first row in the terminal" }
-    $row = $lr[0]
-    Log "terminal first row $([int]$row.Left),$([int]$row.Top) $([int]$row.Width)x$([int]$row.Height)"
-    if ([D]::GetForegroundWindow() -ne $target) { throw "not in front before the drag" }
-    [D]::Drag([int]($row.Left + 2), [int]($row.Top + $row.Height / 2), [int]($row.Left + $row.Width * 0.9), [int]($row.Top + $row.Height / 2))
+    Log "terminal first row: '$($first.GetText(200).Trim())'"
+    $first.Select()
     Start-Sleep -Milliseconds 300
+    $tsel = $tp.GetSelection()
+    if ($tsel.Length -gt 0) {
+      Log "terminal selection: $($tsel[0].GetText(-1).Trim().Length) chars"
+      $termRects = $tsel[0].GetBoundingRectangles()
+    }
   }
-  $rects = Selection-Rect
+  $rects = if ($termRects) { $termRects } else { Selection-Rect }
   if ($rects) {
     $last = $rects[$rects.Length - 1]
     [void][D]::SetCursorPos([int]($last.Right - 6), [int]($last.Top + $last.Height / 2))
@@ -223,6 +242,7 @@ try {
     Log "no selection rectangle from UIA: pointer put in the window"
   }
   Start-Sleep -Milliseconds 200
+  $clipBefore = Clip-Print
   Press-Hotkey $target
   try { $pop = Wait-Window { Bob-Popup } 8000 } catch { Bob-Popup -Say; throw }
   Start-Sleep -Milliseconds 700
@@ -236,13 +256,15 @@ try {
   $sl = $pr.Left; $st = $pr.Top; $sr = $pr.Right
   if ($rects) { foreach ($q in $rects) { $sl = [Math]::Min($sl, [int]$q.Left); $st = [Math]::Min($st, [int]$q.Top); $sr = [Math]::Max($sr, [int]$q.Right) } }
   $c = New-Object D+RECT
-  $c.Left = [Math]::Max($tr.Left, $sl - 90)
-  $c.Top = [Math]::Max($tr.Top, $st - 90)
-  $c.Right = [Math]::Min($tr.Right, $sr + 90)
+  $c.Left = [Math]::Max($full.Left, $sl - 90)
+  $c.Top = [Math]::Max($full.Top, $st - 90)
+  $c.Right = [Math]::Min($full.Right, $sr + 90)
   $c.Bottom = [Math]::Min($full.Bottom, $pr.Bottom + 90)
   Shot "$Phase-closeup.png" $c
   Shot "$Phase-fullscreen.png" $full
   Shot "$Phase-popup.png" $pr
+  $clipAfter = Clip-Print
+  Log "clipboard $(if ($clipBefore -eq $clipAfter) { 'as it was' } else { 'CHANGED' }): $clipAfter"
   # Escape closes it (pressed only in the test window; else the popup is closed by a message)
   if ([D]::GetForegroundWindow() -eq $target) {
     [D]::Key(0x1B, $false); [D]::Key(0x1B, $true)
@@ -251,6 +273,19 @@ try {
   } else {
     [void][D]::PostMessage($pop.h, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
     Log "the test window is not in front: popup closed by WM_CLOSE"
+  }
+  if ($Phase -eq "chrome") {
+    # a click outside it closes it too: the shortcut again, then a click on the page's empty part, in the test window
+    Press-Hotkey $target
+    try { $pop = Wait-Window { Bob-Popup } 8000 } catch { Bob-Popup -Say; throw }
+    Start-Sleep -Milliseconds 300
+    $wr = New-Object D+RECT; [void][D]::GetWindowRect($target, [ref]$wr)
+    $cx = [int]($wr.Right - 200); $cy = [int]($wr.Bottom - 150)
+    if ([D]::GetForegroundWindow() -ne $target) { throw "not in front before the click" }
+    [void][D]::SetCursorPos($cx, $cy); Start-Sleep -Milliseconds 80
+    [D]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [D]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 500
+    Log "after a click outside at $cx,$cy the popup is $(if (Bob-Popup) { 'still shown' } else { 'gone' }); front: $([D]::Cls([D]::GetForegroundWindow()))"
   }
 } finally {
   if ($target) { [void][D]::PostMessage($target, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) }

@@ -64,8 +64,61 @@ static int has_words(const WBuf *b) {
 
 // ---- UI Automation ----
 
-// 1: a TextPattern found (its selection in `out`, maybe nothing), 0: none, -1: a password field.
-static int uia_read(WBuf *out) {
+// The selection of a text control inside window `fg` (its first few with a TextPattern, as found): where the focus
+// is on none, as in Windows Terminal, whose focused element is the window's and its text control one inside it.
+static int uia_inside(IUIAutomation *uia, HWND fg, WBuf *out) {
+  IUIAutomationElement *root = NULL;
+  if (!fg || FAILED(uia->ElementFromHandle(fg, &root)) || !root) return 0;
+  VARIANT yes;
+  VariantInit(&yes);
+  yes.vt = VT_BOOL;
+  yes.boolVal = VARIANT_TRUE;
+  IUIAutomationCondition *cond = NULL;
+  IUIAutomationElementArray *found = NULL;
+  int any = 0;
+  if (SUCCEEDED(uia->CreatePropertyCondition(UIA_IsTextPatternAvailablePropertyId, yes, &cond)) && cond &&
+      SUCCEEDED(root->FindAll(TreeScope_Descendants, cond, &found)) && found) {
+    int n = 0;
+    found->get_Length(&n);
+    for (int i = 0; i < n && i < 8 && !has_words(out); i++) {
+      IUIAutomationElement *el = NULL;
+      if (FAILED(found->GetElement(i, &el)) || !el) continue;
+      IUIAutomationTextPattern *tp = NULL;
+      if (SUCCEEDED(el->GetCurrentPatternAs(UIA_TextPatternId, __uuidof(IUIAutomationTextPattern), (void **)&tp)) && tp) {
+        any = 1;
+        IUIAutomationTextRangeArray *ranges = NULL;
+        if (SUCCEEDED(tp->GetSelection(&ranges)) && ranges) {
+          int rn = 0;
+          ranges->get_Length(&rn);
+          for (int k = 0; k < rn && out->n < GRAB_MOST; k++) {
+            IUIAutomationTextRange *r = NULL;
+            if (SUCCEEDED(ranges->GetElement(k, &r)) && r) {
+              BSTR t = NULL;
+              if (SUCCEEDED(r->GetText((int)(GRAB_MOST - out->n), &t)) && t) {
+                UINT tl = SysStringLen(t);
+                if (out->n && tl) wput(out, L"\n", 1);
+                wput(out, t, tl);
+                SysFreeString(t);
+              }
+              r->Release();
+            }
+          }
+          ranges->Release();
+        }
+        tp->Release();
+      }
+      el->Release();
+    }
+    found->Release();
+  }
+  if (cond) cond->Release();
+  root->Release();
+  return any;
+}
+
+// 1: a TextPattern found (its selection in `out`, maybe nothing), 0: none, -1: a password field. `inside`: where none
+// is found from the focus up, the text controls inside window `fg` are looked through (terminals).
+static int uia_read(WBuf *out, HWND fg, int inside) {
   IUIAutomation *uia = NULL;
   HRESULT hr = CoCreateInstance(__uuidof(CUIAutomation8), NULL, CLSCTX_INPROC_SERVER, __uuidof(IUIAutomation), (void **)&uia);
   if (FAILED(hr) || !uia) hr = CoCreateInstance(__uuidof(CUIAutomation), NULL, CLSCTX_INPROC_SERVER, __uuidof(IUIAutomation), (void **)&uia);
@@ -122,6 +175,7 @@ static int uia_read(WBuf *out) {
     if (walker) walker->Release();
     if (el) el->Release();
   }
+  if (found == 0 && inside) found = uia_inside(uia, fg, out);
   uia->Release();
   return found;
 }
@@ -371,7 +425,7 @@ static DWORD WINAPI grab_main(void *arg) {
   WBuf text = {NULL, 0, 0};
   const char *how = "none";
   const char *why = "";
-  int u = uia_read(&text);
+  int u = uia_read(&text, g.fg, is_terminal(cls));
   if (u < 0) {
     how = "password";
     text.n = 0;

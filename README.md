@@ -130,6 +130,10 @@ out\Release\bob.exe --smoke "Hello, world"           # 用配置里的服务真�
 out\Release\bob.exe --smoke deepseek "Hello, world"  # 指定服务
 ```
 
+### 真机端到端测试
+
+`tools/drive.ps1 -Phase chrome|terminal|vscode` 在当前桌面上：开一个测试窗口（Chrome 用独立的临时 profile，VS Code 用独立的临时 user-data-dir，Windows Terminal 开新窗口）写入英文 → 选中 → 把鼠标放到选区末尾 → 按 Ctrl+Alt+T → 截图（特写、整屏、卡片）→ 按 Esc，Chrome 那一轮再按一次快捷键并点卡片外面验证「点外面关闭」，最后关掉测试窗口。每次按键前都会确认前台窗口确实是它自己开的测试窗口，不是就停下。剪贴板只记录格式列表和文本哈希，用来核对还原，不记录内容。它会动真实的鼠标和键盘，请在没人用这台电脑时运行。
+
 ### 命令行
 
 | 参数 | 作用 |
@@ -157,6 +161,7 @@ app/                 MoonBit + 原生层（构建时作为 mbui 旁边的一个�
 assets/              图标（scripts/make-icon.ps1 生成）与资源脚本
 scripts/             build / install / uninstall / fetch-stillfail / make-icon
 packaging/           pack-portable.ps1（便携 zip）
+tools/               开发用：drive.ps1（真机端到端测试），sync-build.ps1（从同步目录拷到本仓库再构建）
 ```
 
 ## 已知限制
@@ -165,7 +170,8 @@ packaging/           pack-portable.ps1（便携 zip）
 - **只有快捷键，没有「划词即译」**：选中后不会自动弹出，需要按快捷键。
 - **VS Code 等 Electron 程序**：UIA 不一定拿得到选区，会回退到 Ctrl+C；VS Code 在**什么都没选**时按 Ctrl+C 会复制整行，所以此时翻译的是当前行。
 - **Chrome**：第一次被 UIA 访问时 Chrome 才开启无障碍树，偶尔第一次会回退到 Ctrl+C，之后走 UIA。
-- **终端**：只用 UIA，不发 Ctrl+C。不提供 UIA 选区的终端请复制后用托盘菜单翻译。
+- **终端**：只用 UIA，不发 Ctrl+C（Windows Terminal 的焦点元素本身没有 TextPattern，Bob 会在窗口里找它的文本控件读选区）。不提供 UIA 选区的终端请复制后用托盘菜单翻译。
+- **Word**：开发机上没有装 Office，没有实测；Word 的正文支持 UIA TextPattern，按设计走 UIA，读不到时回退到 Ctrl+C。
 - **剪贴板回退**：被复制出来的那段文字仍会被目标程序写进剪贴板历史（Win+V）一次；位图类的 GDI 格式（CF_BITMAP 等）不单独保存，靠 CF_DIB 还原。
 - **默认的 Google 端点不是官方 API**：免密钥但可能限流（429）或变更；被限流时短文本会改用 MyMemory（每天有免费额度）。需要稳定性请配 OpenAI / DeepSeek 的 key。
 - 没有 OCR、没有朗读（TTS）、没有查词典模式、没有设置界面（直接编辑 JSON）。
