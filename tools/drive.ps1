@@ -1,5 +1,5 @@
 param(
-  [ValidateSet("chrome", "vscode", "terminal", "film", "stream")]
+  [ValidateSet("chrome", "vscode", "terminal", "film", "stream", "rich", "long")]
   [string]$Phase = "chrome",
   [string]$Out = "$PWD\shots",
   # (how long the stream phase films from the press of the keys: a real model's answer takes seconds)
@@ -181,22 +181,26 @@ $logAt = if (Test-Path $appLog) { (Get-Item $appLog).Length } else { 0 }
 $tmp = Join-Path $env:TEMP "glance-drive"
 New-Item -ItemType Directory -Force $tmp | Out-Null
 $words = switch ($Phase) {
+  # (a page's shape: a heading, a paragraph, a list with code in it, another paragraph, selected as one)
+  { $_ -in "rich", "long" } { "<h2>Status</h2><p>Working, on an Apple Silicon Mac running an arm64 Linux VM (krunkit) with 1 to 6 hosted CPUs:</p><ul><li>macOS 27.2.1 boots to the desktop with auto-login in 31&ndash;48 s.</li><li>Runs as a systemd service, each run&#39;s log kept in <code>/var/log/xnulinux/</code>.</li><li>The GPU bridge gives hosted apps the host GPU (<code>Virtio-GPU Venus</code>); it is off by default (<code>GPU=off</code>).</li></ul><p>What is still a stopgap is listed in <code>docs/production.md</code>. Notably, the OS cryptex is merged into the system volume, and memory access is slower than a native VM.</p>" }
   "stream" { "A model answers piece by piece. Instead of waiting for the whole reply, the card shows each word as it arrives, typed out at the pace the pieces come, and grows a line at a time as the translation gets longer." }
   "film" { "Motion should explain, not decorate: the card rises a few points as it appears, and fades as it goes." }
   "chrome" { "Good tools stay out of the way. Select a sentence in any window, press the shortcut, and its translation shows up right beside your pointer, while the page you are reading keeps the keyboard and the selection." }
   "vscode" { "The quick brown fox jumps over the lazy dog. Clipboard fallback: when UI Automation exposes no selection, Glance copies it and puts your clipboard back." }
   default { "Terminals expose their selection through UI Automation, so Glance reads it without sending Ctrl+C." }
 }
+# (long: the same twice over, a card taller than it may be, its translation scrolled)
+if ($Phase -eq "long") { $words = $words * 2 }
 $started = @()
 $target = $null
 $termRects = $null
 try {
-  if ($Phase -eq "chrome" -or $Phase -eq "film" -or $Phase -eq "stream") {
+  if ($Phase -in "chrome", "film", "stream", "rich", "long") {
     $html = Join-Path $tmp "page.html"
     @"
 <!doctype html><html><head><meta charset="utf-8"><title>Glance test page</title>
 <style>body{font:18px/1.6 'Segoe UI',sans-serif;margin:64px 96px;color:#222;background:#fafaf9}h1{font-size:26px;margin:0 0 24px}p{max-width:760px}</style></head>
-<body><h1>Selected-text translation</h1><p id="p">$words</p><p style="color:#888">Second paragraph, not selected.</p>
+<body><h1>Selected-text translation</h1><div id="p">$(if ($Phase -in "rich", "long") { $words } else { "<p>$words</p>" })</div><p style="color:#888">Second paragraph, not selected.</p>
 <script>window.addEventListener('load',()=>{document.body.focus();const r=document.createRange();r.selectNodeContents(document.getElementById('p'));const s=getSelection();s.removeAllRanges();s.addRange(r);});</script>
 </body></html>
 "@ | Set-Content -Encoding UTF8 $html
@@ -282,10 +286,16 @@ try {
   }
   Start-Sleep -Milliseconds 200
   $clipBefore = Clip-Print
-  if ($Phase -eq "stream") {
+  if ($Phase -in "stream", "rich", "long") {
     $cp = New-Object D+POINT; [void][D]::GetCursorPos([ref]$cp)
     $fr = New-Object D+RECT; $fr.Left = $cp.X - 120; $fr.Top = $cp.Y - 20; $fr.Right = $cp.X + 760; $fr.Bottom = $cp.Y + 520
-    Film "stream" $fr $FilmMs { Press-Hotkey $target }
+    if ($Phase -in "rich", "long") {
+      # (a tall card, maybe put over the pointer: room above and below it, inside the screens)
+      $vs = [System.Windows.Forms.SystemInformation]::VirtualScreen
+      $fr.Left = [Math]::Max($vs.Left, $cp.X - 200); $fr.Top = [Math]::Max($vs.Top, $cp.Y - 760)
+      $fr.Right = [Math]::Min($vs.Right, $cp.X + 760); $fr.Bottom = [Math]::Min($vs.Bottom, $cp.Y + 760)
+    }
+    Film $Phase $fr $FilmMs { Press-Hotkey $target }
     if ([D]::GetForegroundWindow() -eq $target) { [D]::Key(0x1B, $false); [D]::Key(0x1B, $true) }
     return
   }

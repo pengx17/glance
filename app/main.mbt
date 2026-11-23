@@ -187,7 +187,7 @@ fn told(json : String, bytes : Bytes?) -> Unit {
     None => ""
   }
   match what {
-    "grabbed" => grabbed(o, words)
+    "grabbed" => grabbed(o, bytes)
     "text" => {
       gl_session_begin()
       translate_words(jint(o, "x", 0), jint(o, "y", 0), words, "arg")
@@ -224,14 +224,26 @@ fn told(json : String, bytes : Bytes?) -> Unit {
 }
 
 ///|
-fn grabbed(o : Map[String, Json], words : String) -> Unit {
+fn grabbed(o : Map[String, Json], bytes : Bytes?) -> Unit {
   let id = jint(o, "id", 0)
   let how = jtext(o, "how", "")
   let why = jtext(o, "why", "")
   let x = jint(o, "x", 0)
   let y = jint(o, "y", 0)
+  // (the words, and after them what was copied as HTML where there is some: "html" its length)
+  let hlen = jint(o, "html", 0)
+  let (plain, html) = match bytes {
+    Some(b) if hlen > 0 && hlen <= b.length() =>
+      (@utf8.decode_lossy(b[0:b.length() - hlen]), @utf8.decode_lossy(b[b.length() - hlen:]))
+    Some(b) => (text_of(b), "")
+    None => ("", "")
+  }
+  // (its shape kept as Markdown where it came as HTML: its lists, headings, code)
+  let md = if html == "" { "" } else { html_to_md(html_fragment(html)) }
+  let words = if clean_text(md) != "" { md } else { plain }
   log(
-    "grab \{id}: \{how} \{why} in \{jtext(o, "app", "?")} (\{jtext(o, "cls", "?")}), uia \{jint(o, "uia", 0)}, \{jint(o, "ms", 0)} ms, \{char_count(words)} chars",
+    "grab \{id}: \{how} \{why} in \{jtext(o, "app", "?")} (\{jtext(o, "cls", "?")}), uia \{jint(o, "uia", 0)}, \{jint(o, "ms", 0)} ms, \{char_count(plain)} chars" +
+    (if html == "" { "" } else { ", html \{hlen} bytes as markdown \{char_count(md)} chars" }),
   )
   if id <= dismissed_upto.val || how == "busy" {
     return
@@ -302,7 +314,7 @@ fn streamed(id : Int, chunk : Bytes) -> Unit {
   j.acc.write_string(more)
   show_card(
     3,
-    preview_of(j.text, 160),
+    md_plain(j.text),
     j.acc.to_string().trim(chars=" \n").to_owned(),
     meta_of("", j.target, j.provider, false),
     cut_note(j.total),
@@ -347,7 +359,7 @@ fn translate_words(x : Int, y : Int, raw : String, how : String) -> Unit {
   match request_for(c, p, text, target, stream=true) {
     Err(why) => {
       job.val = None
-      show_card(2, preview_of(text, 120), why, provider_name(p), "")
+      show_card(2, md_plain(text), why, provider_name(p), "")
       popup_show(x, y)
     }
     Ok(req) => {
@@ -367,7 +379,7 @@ fn translate_words(x : Int, y : Int, raw : String, how : String) -> Unit {
         came: 0,
       })
       // (the words read shown at once, a caret after them till the translation comes)
-      show_card(3, preview_of(text, 160), "", meta_of("", target, p, false), cut_note(total))
+      show_card(3, md_plain(text), "", meta_of("", target, p, false), cut_note(total))
       popup_show(x, y)
       send(http_seq.val, req)
     }
@@ -423,7 +435,7 @@ fn answered(o : Map[String, Json], body : String) -> Unit {
         send(http_seq.val, r)
       } else {
         job.val = None
-        show_card(2, preview_of(j.text, 120), why, provider_name(j.provider), "")
+        show_card(2, md_plain(j.text), why, provider_name(j.provider), "")
         popup_show(j.x, j.y)
       }
   }
@@ -442,7 +454,7 @@ fn show_translation(
   cached : Bool,
   typed? : Bool = false,
 ) -> Unit {
-  show_card(0, preview_of(text, 160), translation, meta_of(src, target, p, cached), cut_note(total), typed~)
+  show_card(0, md_plain(text), translation, meta_of(src, target, p, cached), cut_note(total), typed~)
   popup_show(x, y)
 }
 

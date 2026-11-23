@@ -5,7 +5,11 @@ param(
   # the person's)
   [ValidateSet("mock", "deepseek")]
   [string]$Provider = "mock",
-  [int]$FilmMs = 0
+  [int]$FilmMs = 0,
+  # stream: a paragraph; rich: a page's heading, paragraphs and a list with code, copied as HTML for its shape; long:
+  # that twice over, taller than the card may be
+  [ValidateSet("stream", "rich", "long")]
+  [string]$Phase = "stream"
 )
 # How a model's answer shows as it comes, end to end: the installed Glance quit for a while, a test run of the build
 # started with settings of its own (GLANCE_DATA_DIR) naming tools/mock-sse.ps1 as its OpenAI-compatible service (or
@@ -51,7 +55,7 @@ $test = Start-Process $Build -PassThru
 Start-Sleep -Seconds 3
 Remove-Item Env:GLANCE_DATA_DIR
 try {
-  & $job screen powershell -NoProfile -ExecutionPolicy Bypass -File "$here\drive.ps1" -Phase stream -Out $Out -FilmMs $FilmMs
+  & $job screen powershell -NoProfile -ExecutionPolicy Bypass -File "$here\drive.ps1" -Phase $Phase -Out $Out -FilmMs $FilmMs
 } finally {
   "--- test run's log"
   Get-Content -Encoding UTF8 "$data\glance.log" -Tail 12

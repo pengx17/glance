@@ -6,7 +6,9 @@
 //   "clipboard"  else Ctrl+C sent to the program, the clipboard read, then what it held before put back as it was (every
 //                format that is memory; the restore marked so Windows' clipboard history does not keep it twice). Put
 //                back only where nothing newer was copied meanwhile. Never in a terminal (Ctrl+C there may stop what
-//                runs), never while a modifier is still held.
+//                runs), never while a modifier is still held. Also where UI Automation read more than a line in a
+//                program whose copies carry HTML (a browser, Word: rich_app), for its shape (lists, headings, code):
+//                the HTML it copied after the words, "html" saying how many of the bytes beside are it.
 //   "password"   the focused element is a password field: nothing read.
 //   "none"       nothing selected, or nothing could be read ("why" says: "elevated" when the program runs as
 //                administrator, which a normal run may not read from nor send keys to).
@@ -290,9 +292,10 @@ static void key(INPUT *in, WORD vk, DWORD up) {
   in->ki.dwFlags = up;
 }
 
-// Ctrl+C sent to `fg`, the words it copied read, the clipboard given back: 1 read, 0 nothing copied, -1 not tried
-// (`why` says).
-static int clip_read(HWND fg, WBuf *out, const char **why) {
+// Ctrl+C sent to `fg`, the words it copied read (and, where `html` is given, what it copied as HTML: the clipboard's
+// "HTML Format", UTF-8, malloc'd, its length in `hlen`), the clipboard given back: 1 read, 0 nothing copied, -1 not
+// tried (`why` says).
+static int clip_read(HWND fg, WBuf *out, const char **why, char **html = NULL, int *hlen = NULL) {
   for (int i = 0; i < 100 && modifiers_down(); i++) Sleep(10);
   if (modifiers_down()) {
     *why = "keys-held";
@@ -346,6 +349,25 @@ static int clip_read(HWND fg, WBuf *out, const char **why) {
       GlobalUnlock(d);
       got = 1;
     }
+    if (got && html) {
+      static UINT cf_html;
+      if (!cf_html) cf_html = RegisterClipboardFormatW(L"HTML Format");
+      HANDLE hd = cf_html ? GetClipboardData(cf_html) : NULL;
+      const char *h = hd ? (const char *)GlobalLock(hd) : NULL;
+      if (h) {
+        size_t most = GlobalSize(hd);
+        size_t len = 0;
+        while (len < most && h[len]) len++;
+        if (len > 0 && len < 64u * 1024 * 1024) {
+          *html = (char *)malloc(len);
+          if (*html) {
+            memcpy(*html, h, len);
+            *hlen = (int)len;
+          }
+        }
+        GlobalUnlock(hd);
+      }
+    }
     CloseClipboard();
   }
   DWORD seq_read = GetClipboardSequenceNumber();
@@ -366,6 +388,25 @@ static int is_terminal(const wchar_t *cls) {
                                    L"Alacritty", NULL};
   for (int i = 0; terms[i]; i++)
     if (!wcscmp(cls, terms[i])) return 1;
+  return 0;
+}
+
+// Whether program `exe` (its file's name) copies what is selected as HTML too, its shape kept: browsers, Word.
+static int rich_app(const wchar_t *exe) {
+  static const wchar_t *apps[] = {L"chrome.exe", L"msedge.exe", L"firefox.exe", L"brave.exe", L"arc.exe",
+                                  L"opera.exe", L"vivaldi.exe", L"winword.exe", L"outlook.exe", L"onenote.exe", NULL};
+  for (int i = 0; apps[i]; i++)
+    if (!_wcsicmp(exe, apps[i])) return 1;
+  return 0;
+}
+
+// Whether the words read hold more than one line (their ends' blanks not counted): a shape worth keeping.
+static int many_lines(const WBuf *b) {
+  size_t s = 0, e = b->n;
+  while (s < e && iswspace(b->p[s])) s++;
+  while (e > s && iswspace(b->p[e - 1])) e--;
+  for (size_t i = s; i < e; i++)
+    if (b->p[i] == L'\n' || b->p[i] == L'\r') return 1;
   return 0;
 }
 
@@ -439,31 +480,67 @@ static DWORD WINAPI grab_main(void *arg) {
   WBuf text = {NULL, 0, 0};
   const char *how = "none";
   const char *why = "";
+  char *html = NULL;
+  int hlen = 0;
+  int rich = rich_app(base);
   int u = uia_read(&text, g.fg, is_terminal(cls));
   if (u < 0) {
     how = "password";
     text.n = 0;
   } else if (has_words(&text)) {
     how = "uia";
+    // (more than a line in a browser or Word: copied too, for its shape; the words read kept where that fails)
+    if (rich && many_lines(&text)) {
+      WBuf copied = {NULL, 0, 0};
+      const char *no = "";
+      if (clip_read(g.fg, &copied, &no, &html, &hlen) > 0 && has_words(&copied)) {
+        free(text.p);
+        text = copied;
+        how = "clipboard";
+      } else {
+        free(copied.p);
+        free(html);
+        html = NULL;
+        hlen = 0;
+      }
+    }
   } else if (is_terminal(cls)) {
     text.n = 0;
     why = u ? "nothing-selected" : "terminal-without-uia";
   } else {
     text.n = 0;
-    if (clip_read(g.fg, &text, &why) > 0 && has_words(&text)) how = "clipboard";
+    if (clip_read(g.fg, &text, &why, rich ? &html : NULL, rich ? &hlen : NULL) > 0 && has_words(&text)) how = "clipboard";
+  }
+  if (strcmp(how, "clipboard")) {
+    free(html);
+    html = NULL;
+    hlen = 0;
   }
   if (!strcmp(how, "none") && pid && elevated(pid)) why = "elevated";
   CoUninitialize();
   int len = 0;
   char *u8 = text.n && strcmp(how, "password") ? gl_utf8_n(text.p, (int)text.n, &len) : NULL;
-  char app[200], cl[200], json[640];
+  // (what was copied as HTML after the words, where there is some)
+  if (u8 && html && hlen > 0) {
+    char *both = (char *)realloc(u8, (size_t)len + (size_t)hlen);
+    if (both) {
+      memcpy(both + len, html, (size_t)hlen);
+      u8 = both;
+    } else {
+      hlen = 0;
+    }
+  } else {
+    hlen = 0;
+  }
+  char app[200], cl[200], json[700];
   json_put(app, sizeof app, base);
   json_put(cl, sizeof cl, cls);
   snprintf(json, sizeof json,
-           "{\"do\":\"grabbed\",\"id\":%d,\"how\":\"%s\",\"why\":\"%s\",\"x\":%d,\"y\":%d,\"ms\":%d,\"uia\":%d,\"app\":\"%s\",\"cls\":\"%s\"}",
-           g.id, how, why, g.x, g.y, (int)(gl_now_ms() - t0), u, app, cl);
-  gl_tell(json, (const uint8_t *)u8, u8 ? (size_t)len : 0);
+           "{\"do\":\"grabbed\",\"id\":%d,\"how\":\"%s\",\"why\":\"%s\",\"x\":%d,\"y\":%d,\"ms\":%d,\"uia\":%d,\"html\":%d,\"app\":\"%s\",\"cls\":\"%s\"}",
+           g.id, how, why, g.x, g.y, (int)(gl_now_ms() - t0), u, hlen, app, cl);
+  gl_tell(json, (const uint8_t *)u8, u8 ? (size_t)len + (size_t)hlen : 0);
   free(u8);
+  free(html);
   free(text.p);
   InterlockedExchange(&grab_busy, 0);
   return 0;

@@ -203,34 +203,6 @@ fn char_count(s : String) -> Int {
 }
 
 ///|
-/// What the popup shows of the words read: one line of them, its blanks as one, at most `most` characters.
-fn preview_of(s : String, most : Int) -> String {
-  let sb = StringBuilder()
-  let mut n = 0
-  let mut blank = false
-  for c in s {
-    if n >= most {
-      sb.write_char('…')
-      break
-    }
-    if c == '\n' || c == '\t' || c == ' ' || c == '\u{3000}' {
-      if !blank && n > 0 {
-        sb.write_char(' ')
-        n = n + 1
-      }
-      blank = true
-    } else {
-      sb.write_char(c)
-      n = n + 1
-      blank = false
-    }
-  }
-  sb.to_string()
-}
-
-// ---- requests ----
-
-///|
 fn google_request(text : String, target : String) -> Request {
   {
     verb: "POST",
@@ -274,8 +246,9 @@ fn trim_slash(s : String) -> String {
 ///|
 fn llm_prompt(target : String) -> String {
   "You are a translation engine. Translate the user's message into \{lang_en(target)}. " +
-  "Output only the translation, keeping the original line breaks, lists and code as they are. " +
-  "Do not explain, do not add quotes or notes."
+  "The message may be Markdown: keep its markup and structure exactly as they are (paragraphs, line breaks, lists " +
+  "and their markers, headings, `code`, **bold**, code blocks), translate only the prose, and leave code, commands, " +
+  "paths, identifiers and URLs untranslated. Output only the translation. Do not explain, do not add quotes or notes."
 }
 
 ///|

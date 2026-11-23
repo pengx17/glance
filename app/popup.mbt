@@ -3,8 +3,10 @@
 // its pieces come). A window of mbui's beside the first, made see-through (patches/mbui-clear-window.patch) and then
 // what it is by gl_popup_own: no frame, not on the taskbar, over the others, never taking the keyboard from the program
 // the words were read in, the system's acrylic behind it with the system's rounded corners, edge and shadow. In it one
-// card: a head with the languages and the service, and 复制 once the translation is all there; the words read (muted);
-// a note where they were cut; the translation. It can be dragged by any part of it but its button.
+// card: a head with the languages and the service, and 复制 once the translation is all there; the words read (muted,
+// three lines at most, scrolled past that); a note where they were cut; the translation, laid out from its Markdown
+// (markdown.mbt: paragraphs, list items with hanging marks, headings, code), scrolled where the card would be taller
+// than it may be. Nothing in it is cut short with an ellipsis. It can be dragged by any part of it but its button.
 //
 // Its content comes in rising a few points as it turns opaque (170 ms, ease-out) as its window is shown, and goes
 // fading (110 ms) as Escape or a click outside closes it, its window hidden after.
@@ -159,9 +161,72 @@ fn fade_pieces(chars : Array[Char], at : Array[Double], now : Double, base : Int
 }
 
 ///|
-/// The translation's words as they are drawn now (fade_pieces).
-fn reveal_runs() -> Array[@text.Run] {
-  fade_pieces(rv_to.val, rv_at.val, rv_now.val, ink_main).map(fn(p) { @view.words_run(p.0, ink=p.1) })
+/// The translation's blocks (markdown.mbt's md_blocks of all that has come of it), read again as that changes.
+let rv_blocks : Ref[Array[MdBlock]] = Ref([])
+
+///|
+/// How many of the blocks the popup has a place for: those past it are not shown (复制 copies them all).
+let blocks_most : Int = 60
+
+///|
+/// Block `b`'s words as they are drawn now: those shown so far, each still fading in at the alpha it has reached
+/// (fade_pieces), in its stretches' styles (`code` as code, **bold** bold; a code block's in the code face alone, a
+/// heading's bold).
+fn block_runs(b : MdBlock) -> Array[@text.Run] {
+  let shown = rv_at.val.length()
+  let out : Array[@text.Run] = []
+  for g in b.segs {
+    let cs = g.text.to_array()
+    let at : Array[Double] = []
+    for k in 0..<cs.length() {
+      if g.src + k >= shown {
+        break
+      }
+      at.push(rv_at.val[g.src + k])
+    }
+    for p in fade_pieces(cs, at, rv_now.val, ink_main) {
+      out.push(
+        @text.span(
+          p.0,
+          code=g.style == 1 && b.kind != 3,
+          mono=b.kind == 3,
+          weight=if b.kind == 2 { 650 } else if g.style == 2 { 600 } else { 0 },
+          color=p.1,
+        ),
+      )
+    }
+    if at.length() < cs.length() {
+      break
+    }
+  }
+  out
+}
+
+///|
+/// Block `i` of the translation where it shows (its first character typed), else none.
+fn block_shown(i : Int) -> MdBlock? {
+  let bs = rv_blocks.val
+  if i < bs.length() && bs[i].first < rv_at.val.length() {
+    Some(bs[i])
+  } else {
+    None
+  }
+}
+
+///|
+/// The ink of block `i`'s mark: its first character's, fading in with it.
+fn mark_ink(i : Int) -> Int64 {
+  match block_shown(i) {
+    Some(b) => {
+      let p = fade_pieces(['•'], [rv_at.val[b.first]], rv_now.val, ink_muted)
+      if p.length() > 0 && p[0].1 != 0L {
+        p[0].1
+      } else {
+        ink_muted
+      }
+    }
+    None => ink_muted
+  }
 }
 
 ///|
@@ -179,6 +244,7 @@ fn reveal_set(text : String, typed~ : Bool, ended~ : Bool) -> Unit {
     rv_typed.val = false
     rv_ended.val = true
     rv_to.val = to
+    rv_blocks.val = md_blocks(text)
     rv_at.val = Array::make(to.length(), -1.0e9)
     rv_credit.val = 0.0
     rv_any.set(to.length() > 0)
@@ -219,6 +285,7 @@ fn reveal_set(text : String, typed~ : Bool, ended~ : Bool) -> Unit {
   rv_typed.val = true
   rv_ended.val = ended
   rv_to.val = to
+  rv_blocks.val = md_blocks(text)
   rv_any.set(rv_at.val.length() > 0)
   rv_done.set(false)
   rv_rev.set(rv_rev.untracked() + 1)
@@ -367,9 +434,10 @@ fn card_of(card : @view.View) -> Unit {
 }
 
 ///|
-/// The card's parts, top down: its head (the languages and the service; 复制), the words read, the note where they were
-/// cut, then the translation (a caret where nothing of it has come yet). All that changes in height as a translation
-/// comes is at its foot, so the card grows there alone.
+/// The card's parts, top down: its head (the languages and the service; 复制), the words read (three lines tall at
+/// most, scrolled past that), the note where they were cut, then the translation in its blocks (a caret where nothing
+/// of it has come yet), scrolled where the card would be taller than it may be (card_most). Nothing in it is ever cut
+/// short with an ellipsis. All that changes in height as a translation comes is at its foot, so it grows there alone.
 fn card_words(card : @view.View) -> Unit {
   card.box(fn(head) {
     head
@@ -377,6 +445,7 @@ fn card_words(card : @view.View) -> Unit {
     .lines_up(Is(Some(Middle)))
     .gap(Is(5.0))
     .min_height(Is(Some(18.0)))
+    .shrink(Is(0.0))
     |> ignore
     head.box(fn(m) {
       m
@@ -396,22 +465,32 @@ fn card_words(card : @view.View) -> Unit {
     copy_button(head)
   })
   |> ignore
-  card.box(fn(s) {
-    s
+  card.box(fn(sb) {
+    sb
     .laid_nowhere(By(fn() { pop_src.get() == "" }))
-    .words(By(fn() { pop_src.get() }), look={
-      ..@view.words_plain,
-      size: 10.5,
-      line: 15.0,
-      max_lines: 2,
-    })
-    .ink(Is(ink_muted))
+    .height(By(fn() { Some(src_h.get()) }))
     |> ignore
+    sb.scrolls(src_scroll, slop=@ui.touch_slop(), bar=@ui.tree_scroll_bar(), fn(s) {
+      s.box(fn(w) {
+        src_inner.val = Some(w)
+        w
+        .fills_across(Is(true))
+        .words(By(fn() { pop_src.get() }), look={ ..@view.words_plain, size: 10.5, line: 15.0 })
+        .ink(Is(ink_muted))
+        |> ignore
+      })
+      |> ignore
+    })
+    |> ignore
+    // (as tall as fit_heights says, never less: what scrolls gives way to the window's height else, and the window is
+    // made as tall as the card)
+    sb.shrink(Is(0.0)).min_height(By(fn() { Some(src_h.get()) })) |> ignore
   })
   |> ignore
   card.box(fn(n) {
     n
     .laid_nowhere(By(fn() { pop_note.get() == "" }))
+    .shrink(Is(0.0))
     .words(By(fn() { pop_note.get() }), look={
       ..@view.words_plain,
       size: 10.0,
@@ -421,8 +500,81 @@ fn card_words(card : @view.View) -> Unit {
     |> ignore
   })
   |> ignore
-  card.box(fn(c) {
-    // (nothing come yet: a thin caret, breathing, a line tall, where the first character will be)
+  card.box(fn(tb) {
+    text_box.val = Some(tb)
+    tb.height(By(fn() { Some(text_h.get()) })) |> ignore
+    tb.scrolls(text_scroll, slop=@ui.touch_slop(), bar=@ui.tree_scroll_bar(), fn(s) {
+      s.box(fn(inner) {
+        text_inner.val = Some(inner)
+        inner.fills_across(Is(true)) |> ignore
+        caret_of(inner)
+        for i in 0..<blocks_most {
+          block_of(inner, i)
+        }
+      })
+      |> ignore
+    })
+    |> ignore
+    tb.shrink(Is(0.0)).min_height(By(fn() { Some(text_h.get()) })) |> ignore
+  })
+  |> ignore
+}
+
+///|
+/// How tall the words read show at most (three of their lines), and the card at most (popup_show sets it from the
+/// monitor's height: never past it, its translation scrolled).
+let src_most : Double = 45.0
+
+///|
+let card_most : @signals.Signal[Double] = @signals.signal(440.0)
+
+///|
+/// How tall the words read and the translation show (fit_heights): as tall as they are, to the most the card leaves
+/// them; what scrolls them, as what it holds, gives no height of its own.
+let src_h : @signals.Signal[Double] = @signals.signal(0.0)
+
+///|
+let text_h : @signals.Signal[Double] = @signals.signal(18.0)
+
+///|
+let src_inner : Ref[@view.View?] = Ref(None)
+
+///|
+let text_box : Ref[@view.View?] = Ref(None)
+
+///|
+let text_inner : Ref[@view.View?] = Ref(None)
+
+///|
+/// The words read and the translation shown as tall as they are laid out (what they hold, at the card's width), the
+/// words read three lines at most, the translation as much as the card's most leaves it once all else in it is
+/// counted: past those, scrolled.
+fn fit_heights() -> String {
+  guard src_inner.val is Some(si) && text_inner.val is Some(ti) && text_box.val is Some(tb) && pop_card.val is Some(card) else {
+    return "fit: parts not made (src \{src_inner.val is Some(_)}, text \{text_inner.val is Some(_)}, box \{text_box.val is Some(_)})"
+  }
+  let sh = si.laid_size().1
+  src_h.set(if sh < src_most { sh } else { src_most })
+  let th = ti.laid_size().1
+  let ch = card.laid_size().1
+  let tbh = tb.laid_size().1
+  let room = card_most.untracked() - (ch - tbh)
+  text_h.set(if th <= room { th } else if room > 40.0 { room } else { 40.0 })
+  "fit: words read \{sh.round().to_int()}, translation \{th.round().to_int()} shown \{text_h.untracked().round().to_int()}, room \{room.round().to_int()}"
+}
+
+///|
+/// What the words read and the translation are scrolled by: back at their tops for each translation (show_card).
+let src_scroll : @view.Scroll = @view.Scroll::plain()
+
+///|
+let text_scroll : @view.Scroll = @view.Scroll::plain()
+
+///|
+/// The caret while nothing of the translation has come yet: thin, breathing, a line tall, where its first character
+/// will be.
+fn caret_of(parent : @view.View) -> Unit {
+  parent.box(fn(c) {
     let glow = @motion.NodeWay::new(1.0)
     let waiting = fn() { pop_kind.get() == 3 && !rv_any.get() }
     c.reacts(fn() { (waiting(), caret_on.get()) }, fn(v) {
@@ -452,23 +604,88 @@ fn card_words(card : @view.View) -> Unit {
     |> ignore
   })
   |> ignore
-  card.box(fn(t) {
-    t
-    .laid_nowhere(By(fn() { !rv_any.get() }))
-    .words_runs(
-      By(fn() {
-        rv_rev.get() |> ignore
-        reveal_runs()
-      }),
-      look={ ..@view.words_plain, size: 12.0, line: 18.0, max_lines: 20 },
-    )
-    .ink(By(fn() {
-      match pop_kind.get() {
-        2 => ink_error
-        1 => ink_soft
-        _ => ink_main
+}
+
+///|
+/// The place of the translation's block `i` (md_blocks): there once its first character is typed. A paragraph; a list
+/// item, its mark beside its words (its next lines under its words, not its mark), indented by its depth; a heading,
+/// bold, more room over it; a code block on a ground of its own, in the code face; a quote, softer.
+fn block_of(parent : @view.View, i : Int) -> Unit {
+  let now = fn() {
+    rv_rev.get() |> ignore
+    block_shown(i)
+  }
+  parent.box(fn(row) {
+    row
+    .laid_nowhere(By(fn() { now() is None }))
+    .row(Is(true))
+    .lines_up(Is(Some(Start)))
+    .gap(Is(5.0))
+    .padding(By(fn() {
+      match now() {
+        Some(b) => {
+          let prev = if i > 0 && i - 1 < rv_blocks.val.length() { rv_blocks.val[i - 1].kind } else { -1 }
+          let top = if i == 0 {
+            0.0
+          } else if b.kind == 1 && prev == 1 {
+            2.0
+          } else if b.kind == 2 {
+            9.0
+          } else {
+            7.0
+          }
+          (if b.kind == 1 { b.level.to_double() * 13.0 } else { 0.0 }, top, 0.0, 0.0)
+        }
+        None => (0.0, 0.0, 0.0, 0.0)
       }
     }))
+    |> ignore
+    row.box(fn(m) {
+      m
+      .laid_nowhere(By(fn() { !(now() is Some({ kind: 1, .. })) }))
+      .shrink(Is(0.0))
+      .min_width(Is(Some(9.0)))
+      .words(By(fn() {
+        match now() {
+          Some(b) => b.mark
+          None => ""
+        }
+      }), look={ ..@view.words_plain, size: 12.0, line: 18.0, wrap: false })
+      .ink(By(fn() {
+        now() |> ignore
+        mark_ink(i)
+      }))
+      |> ignore
+    })
+    |> ignore
+    row.box(fn(t) {
+      t
+      .grow(Is(1.0))
+      .shrink(Is(1.0))
+      .min_width(Is(Some(0.0)))
+      .padding(By(fn() { if now() is Some({ kind: 3, .. }) { (8.0, 5.0, 8.0, 5.0) } else { (0.0, 0.0, 0.0, 0.0) } }))
+      .radius(Is(5.0))
+      .ground(By(fn() { if now() is Some({ kind: 3, .. }) { 0x00000038L } else { 0L } }))
+      .words_runs(
+        By(fn() {
+          match now() {
+            Some(b) => block_runs(b)
+            None => []
+          }
+        }),
+        look={ ..@view.words_plain, size: 12.0, line: 18.0 },
+      )
+      .runs_look(Is({ ..@view.runs_plain, code_ink: 0xE9ECF1FFL, code_ground: 0xFFFFFF1CL, code_scale: 0.92 }))
+      .ink(By(fn() {
+        match (pop_kind.get(), now()) {
+          (2, _) => ink_error
+          (1, _) => ink_soft
+          (_, Some({ kind: 4, .. })) => ink_soft
+          _ => ink_main
+        }
+      }))
+      |> ignore
+    })
     |> ignore
   })
   |> ignore
@@ -612,16 +829,20 @@ let placed_size : Ref[(Double, Double)] = Ref((0.0, 0.0))
 /// place_popup, its window that and the shadow's margin round it.
 fn popup_show(ax : Int, ay : Int) -> Unit {
   own_popup()
+  let m = numbers_of(text_of(gl_monitor_at(ax, ay)))
+  if m.length() < 5 {
+    return
+  }
+  // (no taller than three fifths of the monitor's work area, 440 points at the most: its translation scrolled past)
+  let tall = (m[3] - m[1]).to_double() / ((if m[4] > 0 { m[4] } else { 96 }).to_double() / 96.0) * 0.6
+  card_most.set(if tall < 440.0 { tall } else { 440.0 })
+  let fit = fit_heights()
   let (w, h) = match pop_card.val {
     Some(c) => c.laid_size()
     None => (card_w, 120.0)
   }
   placed_at.val = (ax, ay)
   placed_size.val = (w, h)
-  let m = numbers_of(text_of(gl_monitor_at(ax, ay)))
-  if m.length() < 5 {
-    return
-  }
   // (up already, as its words come: kept on the side of the pointer it was first put on)
   let side = if pop_up.val { placed_side.val } else { 0 }
   let (x, y, pw, ph) = place_popup(ax, ay, w, h, m[0], m[1], m[2], m[3], m[4], side~)
@@ -643,7 +864,7 @@ fn popup_show(ax : Int, ay : Int) -> Unit {
   pop_up.val = true
   gl_popup_place(x - l, y - t, pw + l + r, ph + t + b, l, t, r, b)
   @hostapi.request_frame()
-  log("popup: card \{w.round().to_int()}x\{h.round().to_int()} pt at dpi \{m[4]}, placed \{x},\{y} \{pw}x\{ph}; \{text_of(gl_popup_state())}")
+  log("popup: card \{w.round().to_int()}x\{h.round().to_int()} pt at dpi \{m[4]}, placed \{x},\{y} \{pw}x\{ph}; \{fit}; \{text_of(gl_popup_state())}")
 }
 
 ///|
@@ -666,6 +887,7 @@ fn popup_gone() -> Unit {
 fn popup_refit() -> Unit {
   guard pop_up.val else { return }
   guard pop_card.val is Some(c) else { return }
+  fit_heights() |> ignore
   if c.laid_size() != placed_size.val {
     popup_show(placed_at.val.0, placed_at.val.1)
   }
@@ -684,6 +906,13 @@ fn show_card(
   typed? : Bool = false,
   ended? : Bool = true,
 ) -> Unit {
+  // (a translation anew, or what was read anew: back at their tops)
+  if !typed {
+    text_scroll.put(0.0)
+  }
+  if src != pop_src.untracked() {
+    src_scroll.put(0.0)
+  }
   pop_kind.set(kind)
   pop_src.set(src)
   pop_meta.set(meta)

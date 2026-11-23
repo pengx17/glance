@@ -66,8 +66,44 @@ fn selftest() -> Int {
   check("cut long", char_count(cut) == 3000 && n2 == 4000, got="\{char_count(cut)} of \{n2}")
   let (emoji, n3) = cut_text("😀😀😀", 2)
   check("cut keeps surrogate pairs whole", emoji == "😀😀" && n3 == 3, got="\{emoji} \{n3}")
-  check("preview one line", preview_of("a\n\n b\tc", 10) == "a b c", got=preview_of("a\n\n b\tc", 10))
-  check("preview cut", preview_of("abcdef", 3) == "abc…", got=preview_of("abcdef", 3))
+  // a selection's shape: HTML copied, read as Markdown; the translation's Markdown read into blocks
+  let cf = "Version:0.9\r\nStartHTML:0000000105\r\n<html><body>\r\n<!--StartFragment--><p>Hi</p><!--EndFragment-->\r\n</body></html>"
+  check("html fragment", html_fragment(cf) == "<p>Hi</p>", got=html_fragment(cf))
+  let gh = "<p>Working, on <code>x</code>:</p><ul>\n<li>macOS <strong>27</strong> boots.</li>\n<li>Runs in <code>/var/log</code>.</li></ul><p>What is <a href=\"x\">listed</a> in <code>docs/p.md</code>.</p>"
+  let gh_md = html_to_md(gh)
+  check(
+    "html to markdown: paragraphs, list, code, bold, links' words",
+    gh_md == "Working, on `x`:\n\n- macOS **27** boots.\n- Runs in `/var/log`.\n\nWhat is listed in `docs/p.md`.",
+    got=gh_md,
+  )
+  let nested = html_to_md("<ol><li>a<ul><li>b</li></ul></li><li>c</li></ol>")
+  check("html to markdown: nested and numbered", nested == "1. a\n  - b\n2. c", got=nested)
+  let pre = html_to_md("<p>Run:</p><pre><code>x = 1\n  y</code></pre><h2>Next</h2>")
+  check("html to markdown: code block, heading", pre == "Run:\n\n```\nx = 1\n  y\n```\n\n## Next", got=pre)
+  let ent = html_to_md("<span>a &amp; b&nbsp;c &#x4E2D;&lt;</span><script>no()</script>")
+  check("html to markdown: entities, scripts left out", ent == "a & b c 中<", got=ent)
+  let loose = html_to_md("<ul><li><p>a</p></li><li><p>b</p></li></ul>")
+  check("html to markdown: an item's paragraph on its line", loose == "- a\n\n- b", got=loose)
+  let bs = md_blocks("Intro:\n\n- one `code`\n  more\n- **two**\n\n1. x\n```\nk = 1\n```")
+  check(
+    "markdown blocks: kinds and marks",
+    bs.map(fn(b) { b.kind }) == [0, 1, 1, 1, 3] && bs.map(fn(b) { b.mark }) == ["", "•", "•", "1.", ""],
+    got=bs.map(fn(b) { "\{b.kind}\{b.mark}" }).join(","),
+  )
+  check(
+    "markdown blocks: an item's next line and its code",
+    bs[1].segs == [
+      { text: "one ", style: 0, src: 10 },
+      { text: "code", style: 1, src: 15 },
+      { text: "\n", style: 0, src: 20 },
+      { text: "more", style: 0, src: 23 },
+    ],
+    got=bs[1].segs.map(fn(g) { "\{g.text}/\{g.style}/\{g.src}" }).join(","),
+  )
+  check("markdown blocks: bold, code block", bs[2].segs[0].style == 2 && bs[4].segs.length() == 1 && bs[4].segs[0].text == "k = 1")
+  let open = md_blocks("- a `b")
+  check("markdown blocks: code still open runs to the end", open[0].segs == [{ text: "a ", style: 0, src: 2 }, { text: "b", style: 1, src: 5 }])
+  check("markdown as words", md_plain("# T\n\n- a\n  - b `c`") == "T\n• a\n  ◦ b c", got=md_plain("# T\n\n- a\n  - b `c`"))
   // which language
   let d = default_config()
   check("English into Chinese", choose_target(d, "Hello world, this is a test.") == "zh-CN")
