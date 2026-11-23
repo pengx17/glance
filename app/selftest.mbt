@@ -169,12 +169,49 @@ fn selftest() -> Int {
   let sse2 = Sse::new()
   check("sse ignores other lines", sse2.feed(@utf8.encode(": keep-alive\n\nevent: x\ndata: {\"choices\":[]}\n")) == "")
   check("llm stream body", llm_request(d.openai, "k", "x", "zh-CN", stream=true).body.contains("\"stream\":true"))
+  // a model's answer typed out as its pieces come
+  check("pace: the first character at once", reveal_pace(3, 100.0, 16.0, 0.0, false, true).0 == 1)
+  let (k1, c1) = reveal_pace(2, 100.0, 16.0, 0.0, false, false)
+  check("pace: a piece spread over the time till the next", k1 == 0 && c1 > 0.2 && c1 < 0.4, got="\{k1} \{c1}")
+  let slow = steps_to_type(2, 100.0, false)
+  check("pace: two characters over about a piece's gap", slow >= 6 && slow <= 14, got="\{slow}")
+  let at_end = steps_to_type(40, 200.0, true)
+  let going = steps_to_type(40, 200.0, false)
+  check("pace: all come, caught up sooner", at_end < going, got="\{at_end} \{going}")
+  check("pace: never more than are behind", reveal_pace(3, 30.0, 50.0, 5.0, true, false) == (3, 0.0))
+  let fp = fade_pieces("你好世界".to_array(), [0.0, 0.0, 300.0, 400.0], 410.0, 0xF7F8FAFFL)
+  check(
+    "fade: those in wholly in the paragraph's ink, the rest fading",
+    fp.length() == 3 &&
+    fp[0] == ("你好", 0L) &&
+    fp[1].0 == "世" &&
+    fp[2].0 == "界" &&
+    (fp[2].1 & 0xFFL) < (fp[1].1 & 0xFFL) &&
+    (fp[1].1 & 0xFFFFFF00L) == 0xF7F8FA00L,
+    got=fp.map(fn(p) { "\{p.0}:\{p.1}" }).join(","),
+  )
+  check("fade: only those shown", fade_pieces("abc".to_array(), [0.0], 1000.0, 0xF7F8FAFFL) == [("a", 0L)])
   say("\{passed.val} passed, \{failed.val} failed")
   if failed.val == 0 {
     0
   } else {
     1
   }
+}
+
+///|
+/// How many steps (16 ms apart) type out `behind` characters come in pieces `gap` ms apart (reveal_pace), none shown yet.
+fn steps_to_type(behind : Int, gap : Double, ended : Bool) -> Int {
+  let mut left = behind
+  let mut credit = 0.0
+  let mut steps = 0
+  while left > 0 && steps < 1000 {
+    let (k, c) = reveal_pace(left, gap, 16.0, credit, ended, false)
+    left = left - k
+    credit = c
+    steps = steps + 1
+  }
+  steps
 }
 
 ///|

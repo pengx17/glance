@@ -5,6 +5,7 @@ import {
   "mbui/view",
   "mbui/signals",
   "mbui/motion",
+  "mbui/text",
   "moonbitlang/core/json",
   "moonbitlang/core/string",
   "moonbitlang/core/encoding/utf8",

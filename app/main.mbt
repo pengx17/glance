@@ -262,7 +262,8 @@ fn hotkey_pressed(id : Int, x : Int, y : Int) -> Unit {
     return
   }
   job.val = None
-  show_card(3, "", "", "", "")
+  let p = config.val.provider
+  show_card(3, "", "", provider_name(p) + (if is_llm(p) { " · " + llm_of(config.val, p).model } else { "" }), "")
   popup_show(x, y)
 }
 
@@ -286,7 +287,8 @@ fn cut_note(total : Int) -> String {
 }
 
 ///|
-/// A piece of a model's answer come: what it adds shown at once, the card grown to it.
+/// A piece of a model's answer come: typed out from what shows of it (show_card's `typed`), the card grown to it a line
+/// at a time as it is (popup_refit).
 fn streamed(id : Int, chunk : Bytes) -> Unit {
   guard job.val is Some(j) && j.http == id else { return }
   let more = j.sse.feed(chunk)
@@ -298,8 +300,15 @@ fn streamed(id : Int, chunk : Bytes) -> Unit {
   }
   j.came = j.came + 1
   j.acc.write_string(more)
-  show_card(3, preview_of(j.text, 160), j.acc.to_string().trim(chars=" \n").to_owned(), meta_of("", j.target, j.provider, false), cut_note(j.total))
-  popup_show(j.x, j.y)
+  show_card(
+    3,
+    preview_of(j.text, 160),
+    j.acc.to_string().trim(chars=" \n").to_owned(),
+    meta_of("", j.target, j.provider, false),
+    cut_note(j.total),
+    typed=true,
+    ended=false,
+  )
 }
 
 ///|
@@ -402,7 +411,8 @@ fn answered(o : Map[String, Json], body : String) -> Unit {
         cache.put(j.key, t, src)
         cache_save()
       }
-      show_translation(j.x, j.y, j.text, j.total, src, j.target, j.provider, t, false)
+      // (a model's answer typed out on from what shows of it; any other's shown whole)
+      show_translation(j.x, j.y, j.text, j.total, src, j.target, j.provider, t, false, typed=is_llm(j.provider))
     }
     Failed(why) =>
       if falls_back(c, j.provider, status) &&
@@ -430,8 +440,9 @@ fn show_translation(
   p : String,
   translation : String,
   cached : Bool,
+  typed? : Bool = false,
 ) -> Unit {
-  show_card(0, preview_of(text, 160), translation, meta_of(src, target, p, cached), cut_note(total))
+  show_card(0, preview_of(text, 160), translation, meta_of(src, target, p, cached), cut_note(total), typed~)
   popup_show(x, y)
 }
 

@@ -1,7 +1,9 @@
 param(
   [ValidateSet("chrome", "vscode", "terminal", "film", "stream")]
   [string]$Phase = "chrome",
-  [string]$Out = "$PWD\shots"
+  [string]$Out = "$PWD\shots",
+  # (how long the stream phase films from the press of the keys: a real model's answer takes seconds)
+  [int]$FilmMs = 2600
 )
 # Drives the installed Glance on this desktop for one program: a window of that program opened with English words,
 # the words selected, the pointer put at their end, Ctrl+Alt+T pressed (only once that program's window is in front),
@@ -148,7 +150,9 @@ function Film([string]$name, $rect, [int]$ms, [scriptblock]$first) {
     $i++
   }
   $g.Dispose(); $bmp.Dispose()
-  Log "film ${name}: $i frames over $ms ms at $($times -join ',')"
+  # (each frame's moment, ms from the press, beside them: a video of them made at their own pace)
+  $times -join "`n" | Set-Content -Encoding ASCII (Join-Path $Out "$name-times.txt")
+  Log "film ${name}: $i frames over $ms ms"
 }
 
 function Selection-Rect {
@@ -177,7 +181,7 @@ $logAt = if (Test-Path $appLog) { (Get-Item $appLog).Length } else { 0 }
 $tmp = Join-Path $env:TEMP "glance-drive"
 New-Item -ItemType Directory -Force $tmp | Out-Null
 $words = switch ($Phase) {
-  "stream" { "A model answers piece by piece, and the card grows as its words arrive instead of waiting for the end." }
+  "stream" { "A model answers piece by piece. Instead of waiting for the whole reply, the card shows each word as it arrives, typed out at the pace the pieces come, and grows a line at a time as the translation gets longer." }
   "film" { "Motion should explain, not decorate: the card rises a few points as it appears, and fades as it goes." }
   "chrome" { "Good tools stay out of the way. Select a sentence in any window, press the shortcut, and its translation shows up right beside your pointer, while the page you are reading keeps the keyboard and the selection." }
   "vscode" { "The quick brown fox jumps over the lazy dog. Clipboard fallback: when UI Automation exposes no selection, Glance copies it and puts your clipboard back." }
@@ -274,8 +278,8 @@ try {
   $clipBefore = Clip-Print
   if ($Phase -eq "stream") {
     $cp = New-Object D+POINT; [void][D]::GetCursorPos([ref]$cp)
-    $fr = New-Object D+RECT; $fr.Left = $cp.X - 120; $fr.Top = $cp.Y - 20; $fr.Right = $cp.X + 760; $fr.Bottom = $cp.Y + 420
-    Film "stream" $fr 2600 { Press-Hotkey $target }
+    $fr = New-Object D+RECT; $fr.Left = $cp.X - 120; $fr.Top = $cp.Y - 20; $fr.Right = $cp.X + 760; $fr.Bottom = $cp.Y + 520
+    Film "stream" $fr $FilmMs { Press-Hotkey $target }
     if ([D]::GetForegroundWindow() -eq $target) { [D]::Key(0x1B, $false); [D]::Key(0x1B, $true) }
     return
   }

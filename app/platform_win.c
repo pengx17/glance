@@ -100,6 +100,7 @@ double gl_now_ms(void) {
 #define WM_GL_DISMISS (WM_APP + 62)
 #define WM_GL_HIDE (WM_APP + 63)
 #define GL_HIDE_TIMER 22  // (the popup hidden here where the app's going did not hide it in time)
+#define GL_GROW_TIMER 23  // (the popup's window on its way to the size its card grew to: grow_step)
 #define GL_HOTKEY_ID 1
 #define GL_TEXT_COPY 0x424F4254  // WM_COPYDATA's mark: text to translate, from `glance.exe --text`
 
@@ -234,6 +235,7 @@ static volatile LONG session_on;
 static int popup_wid;
 static int popup_inset[4];
 static int popup_leaving;  // closed, its going under way (the app hides it at its end): placed again, it comes in anew
+static int popup_dragged;  // moved by hand since it was shown: placed again (grown), it stays where it was put
 static HWND popup_hwnd(void) { return popup_wid > 0 ? (HWND)mb_app_hwnd_of(popup_wid) : NULL; }
 
 // Whether the screen's point `pt` is on the card (not its shadow's margin).
@@ -306,8 +308,62 @@ static void hooks_off(void) {
 // How it comes in and goes is the app's (its card's alpha and place, mbui's motion): here it is only shown, the app told
 // {"do":"shown"} (its coming in begins then), and hidden once the app is through with its going.
 
+// The popup's window grown (or shrunk) to its card's new size over GROW_MS, eased out, rather than at once: a line typed
+// out more, the card a line taller, its window following smoothly. What the card draws is laid out at its new size
+// from the first (top down, so the window's foot uncovers it as it comes); its window's steps are ours, on a timer of
+// the icon's window (the app's thread), each a SetWindowPos that never activates it.
+#define GROW_MS 150.0
+static int grow_on;
+static RECT grow_from, grow_to;
+static LARGE_INTEGER grow_t0, grow_freq;
+
+static void grow_put(const RECT *r) {
+  HWND hw = popup_hwnd();
+  if (hw) SetWindowPos(hw, NULL, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOACTIVATE | SWP_NOZORDER);
+}
+
+// Its way given up: at its end (`at_end`: the window put where it was going), or where it is.
+static void grow_stop(int at_end) {
+  if (!grow_on) return;
+  grow_on = 0;
+  if (tray_hwnd) KillTimer(tray_hwnd, GL_GROW_TIMER);
+  if (at_end) grow_put(&grow_to);
+}
+
+static void grow_step(void) {
+  if (!grow_on) return;
+  LARGE_INTEGER now;
+  QueryPerformanceCounter(&now);
+  double k = (double)(now.QuadPart - grow_t0.QuadPart) * 1000.0 / (double)grow_freq.QuadPart / GROW_MS;
+  if (k >= 1.0) {
+    grow_stop(1);
+    return;
+  }
+  double e = 1.0 - (1.0 - k) * (1.0 - k) * (1.0 - k);
+  RECT r;
+  r.left = grow_from.left + (LONG)((grow_to.left - grow_from.left) * e + (grow_to.left >= grow_from.left ? 0.5 : -0.5));
+  r.top = grow_from.top + (LONG)((grow_to.top - grow_from.top) * e + (grow_to.top >= grow_from.top ? 0.5 : -0.5));
+  r.right = grow_from.right + (LONG)((grow_to.right - grow_from.right) * e + (grow_to.right >= grow_from.right ? 0.5 : -0.5));
+  r.bottom = grow_from.bottom + (LONG)((grow_to.bottom - grow_from.bottom) * e + (grow_to.bottom >= grow_from.bottom ? 0.5 : -0.5));
+  grow_put(&r);
+}
+
+// The window on its way from where it is to `to`.
+static void grow_start(const RECT *to) {
+  HWND hw = popup_hwnd();
+  RECT now;
+  if (!hw || !tray_hwnd || !GetWindowRect(hw, &now)) return;
+  if (!grow_freq.QuadPart) QueryPerformanceFrequency(&grow_freq);
+  grow_from = now;
+  grow_to = *to;
+  QueryPerformanceCounter(&grow_t0);
+  grow_on = 1;
+  SetTimer(tray_hwnd, GL_GROW_TIMER, USER_TIMER_MINIMUM, NULL);
+}
+
 static void popup_hide_now(void) {
   HWND h = popup_hwnd();
+  grow_stop(0);
   popup_up = 0;
   popup_leaving = 0;
   if (tray_hwnd) KillTimer(tray_hwnd, GL_HIDE_TIMER);
@@ -395,6 +451,8 @@ static LRESULT CALLBACK tray_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
       if (wp == GL_HIDE_TIMER) {
         KillTimer(h, GL_HIDE_TIMER);
         if (!session_on) popup_hide_now();
+      } else if (wp == GL_GROW_TIMER) {
+        grow_step();
       }
       return 0;
     case WM_GL_TRAY:
@@ -620,9 +678,25 @@ void gl_popup_place(int32_t x, int32_t y, int32_t w, int32_t h, int32_t l, int32
   popup_inset[1] = t;
   popup_inset[2] = r;
   popup_inset[3] = b;
-  RECT now;
-  if (!was || !GetWindowRect(hw, &now) || now.left != x || now.top != y || now.right - now.left != w || now.bottom - now.top != h)
+  if (!was) {
+    // (coming in: there at once, where it is put)
+    grow_stop(0);
+    popup_dragged = 0;
     SetWindowPos(hw, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+  } else {
+    // (up: grown to its new size from where it is, or where it is going; moved by hand, it stays where it was put)
+    RECT at;
+    if (grow_on) at = grow_to;
+    else if (!GetWindowRect(hw, &at)) at.left = at.top = at.right = at.bottom = 0;
+    RECT to = {x, y, x + w, y + h};
+    if (popup_dragged) {
+      to.left = at.left;
+      to.top = at.top;
+      to.right = at.left + w;
+      to.bottom = at.top + h;
+    }
+    if (!EqualRect(&to, &at)) grow_start(&to);
+  }
   popup_up = 1;
   // (what it showed last is its card faded to nothing, or nothing yet: shown at once, the card coming in from there)
   if (!was) gl_tell("{\"do\":\"shown\"}", NULL, 0);
@@ -654,6 +728,8 @@ static RECT drag_rect;
 void gl_drag_begin(void) {
   HWND h = popup_hwnd();
   if (!h) return;
+  // (growing: put at the size it was growing to, then moved from there)
+  grow_stop(1);
   GetCursorPos(&drag_from);
   GetWindowRect(h, &drag_rect);
 }
@@ -663,6 +739,9 @@ void gl_drag_move(void) {
   if (!h) return;
   POINT p;
   GetCursorPos(&p);
+  if (p.x != drag_from.x || p.y != drag_from.y) popup_dragged = 1;
+  // (grown meanwhile, a line more typed out: at that size at once, moved by hand)
+  grow_stop(1);
   SetWindowPos(h, NULL, drag_rect.left + (p.x - drag_from.x), drag_rect.top + (p.y - drag_from.y), 0, 0,
                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
