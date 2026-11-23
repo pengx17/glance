@@ -1,0 +1,424 @@
+// The words selected in the program in front, read on a thread of their own as the shortcut is pressed (platform_win.c
+// translate_asked), then told the app: {"do":"grabbed","id":N,"how":H,"x":X,"y":Y,"ms":T,"app":"…","cls":"…"} with
+// the words (UTF-8) beside. How:
+//   "uia"        UI Automation: the focused element's (or its nearest ancestor's) TextPattern selection. Nothing is
+//                pressed, the clipboard is not touched (Word, Chrome's pages, Windows Terminal, Notepad, most of WinUI).
+//   "clipboard"  else Ctrl+C sent to the program, the clipboard read, then what it held before put back as it was (every
+//                format that is memory; the restore marked so Windows' clipboard history does not keep it twice). Put
+//                back only where nothing newer was copied meanwhile. Never in a terminal (Ctrl+C there may stop what
+//                runs), never while a modifier is still held.
+//   "password"   the focused element is a password field: nothing read.
+//   "none"       nothing selected, or nothing could be read ("why" says: "elevated" when the program runs as
+//                administrator, which a normal run may not read from nor send keys to).
+//   "busy"       a reading was already under way.
+// (not WIN32_LEAN_AND_MEAN: UI Automation's headers need COM's, which it leaves out)
+#include <windows.h>
+#include <ole2.h>
+#include <uiautomation.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <wchar.h>
+
+#pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "oleaut32.lib")
+#pragma comment(lib, "user32.lib")
+#pragma comment(lib, "advapi32.lib")
+
+extern "C" {
+void wb_tell(const char *json, const uint8_t *bytes, size_t n);
+char *wb_utf8_n(const wchar_t *w, int n, int *len);
+double wb_now_ms(void);
+}
+
+// (at most this many UTF-16 units read: the app cuts what it translates far shorter, and says so)
+#define GRAB_MOST 100000
+
+struct WBuf {
+  wchar_t *p;
+  size_t n, cap;
+};
+
+static void wput(WBuf *b, const wchar_t *s, size_t n) {
+  if (!n) return;
+  if (b->n + n > GRAB_MOST) n = GRAB_MOST > b->n ? GRAB_MOST - b->n : 0;
+  if (!n) return;
+  if (b->n + n + 1 > b->cap) {
+    size_t cap = (b->n + n + 1) * 2;
+    wchar_t *p = (wchar_t *)realloc(b->p, cap * sizeof(wchar_t));
+    if (!p) return;
+    b->p = p;
+    b->cap = cap;
+  }
+  memcpy(b->p + b->n, s, n * sizeof(wchar_t));
+  b->n += n;
+  b->p[b->n] = 0;
+}
+
+static int has_words(const WBuf *b) {
+  for (size_t i = 0; i < b->n; i++)
+    if (!iswspace(b->p[i])) return 1;
+  return 0;
+}
+
+// ---- UI Automation ----
+
+// 1: a TextPattern found (its selection in `out`, maybe nothing), 0: none, -1: a password field.
+static int uia_read(WBuf *out) {
+  IUIAutomation *uia = NULL;
+  HRESULT hr = CoCreateInstance(__uuidof(CUIAutomation8), NULL, CLSCTX_INPROC_SERVER, __uuidof(IUIAutomation), (void **)&uia);
+  if (FAILED(hr) || !uia) hr = CoCreateInstance(__uuidof(CUIAutomation), NULL, CLSCTX_INPROC_SERVER, __uuidof(IUIAutomation), (void **)&uia);
+  if (FAILED(hr) || !uia) return 0;
+  // (a program that does not answer is given up on quickly, not waited for)
+  IUIAutomation2 *u2 = NULL;
+  if (SUCCEEDED(uia->QueryInterface(__uuidof(IUIAutomation2), (void **)&u2)) && u2) {
+    u2->put_ConnectionTimeout(1500);
+    u2->put_TransactionTimeout(1200);
+    u2->Release();
+  }
+  int found = 0;
+  IUIAutomationElement *el = NULL;
+  if (SUCCEEDED(uia->GetFocusedElement(&el)) && el) {
+    VARIANT v;
+    VariantInit(&v);
+    if (SUCCEEDED(el->GetCurrentPropertyValue(UIA_IsPasswordPropertyId, &v)) && v.vt == VT_BOOL && v.boolVal == VARIANT_TRUE)
+      found = -1;
+    VariantClear(&v);
+    IUIAutomationTreeWalker *walker = NULL;
+    uia->get_ControlViewWalker(&walker);
+    for (int depth = 0; found == 0 && el && depth < 6; depth++) {
+      IUIAutomationTextPattern *tp = NULL;
+      if (SUCCEEDED(el->GetCurrentPatternAs(UIA_TextPatternId, __uuidof(IUIAutomationTextPattern), (void **)&tp)) && tp) {
+        found = 1;
+        IUIAutomationTextRangeArray *ranges = NULL;
+        if (SUCCEEDED(tp->GetSelection(&ranges)) && ranges) {
+          int n = 0;
+          ranges->get_Length(&n);
+          for (int i = 0; i < n && out->n < GRAB_MOST; i++) {
+            IUIAutomationTextRange *r = NULL;
+            if (SUCCEEDED(ranges->GetElement(i, &r)) && r) {
+              BSTR s = NULL;
+              if (SUCCEEDED(r->GetText((int)(GRAB_MOST - out->n), &s)) && s) {
+                UINT sl = SysStringLen(s);
+                if (out->n && sl) wput(out, L"\n", 1);
+                wput(out, s, sl);
+                SysFreeString(s);
+              }
+              r->Release();
+            }
+          }
+          ranges->Release();
+        }
+        tp->Release();
+        break;
+      }
+      if (!walker) break;
+      IUIAutomationElement *parent = NULL;
+      walker->GetParentElement(el, &parent);
+      el->Release();
+      el = parent;
+    }
+    if (walker) walker->Release();
+    if (el) el->Release();
+  }
+  uia->Release();
+  return found;
+}
+
+// ---- the clipboard, borrowed and given back ----
+
+struct Saved {
+  UINT fmt;
+  HGLOBAL h;
+};
+#define SAVED_MOST 64
+
+static int open_clip(HWND h) {
+  for (int i = 0; i < 50; i++) {
+    if (OpenClipboard(h)) return 1;
+    Sleep(10);
+  }
+  return 0;
+}
+
+// (formats whose data is not memory, or not the system's to copy: left out; CF_DIB stands for CF_BITMAP)
+static int not_memory(UINT f) {
+  return f == CF_BITMAP || f == CF_METAFILEPICT || f == CF_PALETTE || f == CF_ENHMETAFILE || f == CF_OWNERDISPLAY ||
+         f == CF_DSPBITMAP || f == CF_DSPMETAFILEPICT || f == CF_DSPENHMETAFILE ||
+         (f >= CF_PRIVATEFIRST && f <= CF_PRIVATELAST) || (f >= CF_GDIOBJFIRST && f <= CF_GDIOBJLAST);
+}
+
+static void saved_free(Saved *s, int n) {
+  for (int i = 0; i < n; i++)
+    if (s[i].h) GlobalFree(s[i].h);
+}
+
+// What the clipboard holds now, copied: how many formats (-1: it could not be read, or holds too much to keep).
+static int clip_save(HWND h, Saved *out) {
+  if (!open_clip(h)) return -1;
+  int n = 0;
+  SIZE_T total = 0;
+  int ok = 1;
+  for (UINT f = EnumClipboardFormats(0); f && n < SAVED_MOST; f = EnumClipboardFormats(f)) {
+    if (not_memory(f)) continue;
+    HANDLE d = GetClipboardData(f);
+    if (!d) continue;
+    SIZE_T sz = GlobalSize(d);
+    if (!sz) continue;
+    total += sz;
+    if (total > 64 * 1024 * 1024) {
+      ok = 0;
+      break;
+    }
+    void *src = GlobalLock(d);
+    if (!src) continue;
+    HGLOBAL copy = GlobalAlloc(GMEM_MOVEABLE, sz);
+    void *dst = copy ? GlobalLock(copy) : NULL;
+    if (dst) {
+      memcpy(dst, src, sz);
+      GlobalUnlock(copy);
+      out[n].fmt = f;
+      out[n].h = copy;
+      n++;
+    } else if (copy) {
+      GlobalFree(copy);
+    }
+    GlobalUnlock(d);
+  }
+  CloseClipboard();
+  if (!ok) {
+    saved_free(out, n);
+    return -1;
+  }
+  return n;
+}
+
+// What was saved put back (its memory the clipboard's then), marked to stay out of the clipboard's history.
+static void clip_restore(HWND h, Saved *s, int n) {
+  if (!open_clip(h)) {
+    saved_free(s, n);
+    return;
+  }
+  EmptyClipboard();
+  for (int i = 0; i < n; i++)
+    if (!SetClipboardData(s[i].fmt, s[i].h)) GlobalFree(s[i].h);
+  UINT ex = RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing");
+  HGLOBAL mark = ex ? GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, 4) : NULL;
+  if (mark && !SetClipboardData(ex, mark)) GlobalFree(mark);
+  CloseClipboard();
+}
+
+static int modifiers_down(void) {
+  return ((GetAsyncKeyState(VK_CONTROL) | GetAsyncKeyState(VK_MENU) | GetAsyncKeyState(VK_SHIFT) |
+           GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN)) & 0x8000) != 0;
+}
+
+static void key(INPUT *in, WORD vk, DWORD up) {
+  memset(in, 0, sizeof *in);
+  in->type = INPUT_KEYBOARD;
+  in->ki.wVk = vk;
+  in->ki.wScan = (WORD)MapVirtualKeyW(vk, MAPVK_VK_TO_VSC);
+  in->ki.dwFlags = up;
+}
+
+// Ctrl+C sent to `fg`, the words it copied read, the clipboard given back: 1 read, 0 nothing copied, -1 not tried
+// (`why` says).
+static int clip_read(HWND fg, WBuf *out, const char **why) {
+  for (int i = 0; i < 100 && modifiers_down(); i++) Sleep(10);
+  if (modifiers_down()) {
+    *why = "keys-held";
+    return -1;
+  }
+  if (GetForegroundWindow() != fg) {
+    *why = "focus-moved";
+    return -1;
+  }
+  HWND own = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, GetModuleHandleW(NULL), NULL);
+  Saved saved[SAVED_MOST];
+  int n = clip_save(own, saved);
+  if (n < 0) {
+    if (own) DestroyWindow(own);
+    *why = "clipboard-busy";
+    return -1;
+  }
+  DWORD seq0 = GetClipboardSequenceNumber();
+  INPUT in[4];
+  key(&in[0], VK_CONTROL, 0);
+  key(&in[1], 'C', 0);
+  key(&in[2], 'C', KEYEVENTF_KEYUP);
+  key(&in[3], VK_CONTROL, KEYEVENTF_KEYUP);
+  SendInput(4, in, sizeof(INPUT));
+  int changed = 0;
+  for (int i = 0; i < 80; i++) {
+    Sleep(10);
+    if (GetClipboardSequenceNumber() != seq0) {
+      changed = 1;
+      break;
+    }
+  }
+  if (!changed) {
+    // (nothing copied: the clipboard is as it was, nothing to give back)
+    saved_free(saved, n);
+    if (own) DestroyWindow(own);
+    *why = "nothing-copied";
+    return 0;
+  }
+  // (the program may still be putting its other formats: what it holds read once it lets go of it)
+  Sleep(40);
+  int got = 0;
+  if (open_clip(own)) {
+    HANDLE d = GetClipboardData(CF_UNICODETEXT);
+    const wchar_t *w = d ? (const wchar_t *)GlobalLock(d) : NULL;
+    if (w) {
+      size_t most = GlobalSize(d) / sizeof(wchar_t);
+      size_t len = 0;
+      while (len < most && w[len]) len++;
+      wput(out, w, len);
+      GlobalUnlock(d);
+      got = 1;
+    }
+    CloseClipboard();
+  }
+  DWORD seq_read = GetClipboardSequenceNumber();
+  // (given back only where nothing newer came meanwhile: a copy of the person's own is never undone)
+  Sleep(20);
+  if (GetClipboardSequenceNumber() == seq_read) clip_restore(own, saved, n);
+  else saved_free(saved, n);
+  if (own) DestroyWindow(own);
+  if (!got) *why = "no-text";
+  return got;
+}
+
+// ---- what is in front ----
+
+static int is_terminal(const wchar_t *cls) {
+  static const wchar_t *terms[] = {L"CASCADIA_HOSTING_WINDOW_CLASS", L"ConsoleWindowClass", L"PseudoConsoleWindow",
+                                   L"mintty", L"VirtualConsoleClass", L"PuTTY", L"KiTTY", L"org.wezfurlong.wezterm",
+                                   L"Alacritty", NULL};
+  for (int i = 0; terms[i]; i++)
+    if (!wcscmp(cls, terms[i])) return 1;
+  return 0;
+}
+
+// Whether `pid` runs as administrator while this run does not (its token cannot be opened from here).
+static int elevated(DWORD pid) {
+  HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+  if (!p) return 0;
+  HANDLE t = NULL;
+  int e = 0;
+  if (OpenProcessToken(p, TOKEN_QUERY, &t)) {
+    TOKEN_ELEVATION te;
+    DWORD sz = 0;
+    if (GetTokenInformation(t, TokenElevation, &te, sizeof te, &sz)) e = te.TokenIsElevated ? 1 : 0;
+    CloseHandle(t);
+    // (both elevated: reading works, nothing to say)
+    HANDLE mine = NULL;
+    if (e && OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mine)) {
+      if (GetTokenInformation(mine, TokenElevation, &te, sizeof te, &sz) && te.TokenIsElevated) e = 0;
+      CloseHandle(mine);
+    }
+  } else if (GetLastError() == ERROR_ACCESS_DENIED) {
+    e = 1;
+  }
+  CloseHandle(p);
+  return e;
+}
+
+// `s` (UTF-16) into `out` as a JSON string's insides, ASCII kept, the rest as \u escapes.
+static void json_put(char *out, size_t cap, const wchar_t *s) {
+  size_t n = 0;
+  for (; *s && n + 8 < cap; s++) {
+    wchar_t c = *s;
+    if (c == L'"' || c == L'\\') {
+      out[n++] = '\\';
+      out[n++] = (char)c;
+    } else if (c >= 0x20 && c < 0x7f) {
+      out[n++] = (char)c;
+    } else {
+      n += (size_t)snprintf(out + n, cap - n, "\\u%04x", (unsigned)c);
+    }
+  }
+  out[n] = 0;
+}
+
+struct Grab {
+  int id, x, y;
+  HWND fg;
+};
+
+static volatile LONG grab_busy;
+
+static DWORD WINAPI grab_main(void *arg) {
+  Grab g = *(Grab *)arg;
+  free(arg);
+  double t0 = wb_now_ms();
+  CoInitializeEx(NULL, COINIT_MULTITHREADED);
+  wchar_t cls[128] = {0}, exe[MAX_PATH] = {0};
+  DWORD pid = 0;
+  if (g.fg) {
+    GetClassNameW(g.fg, cls, 128);
+    GetWindowThreadProcessId(g.fg, &pid);
+    HANDLE p = pid ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) : NULL;
+    if (p) {
+      DWORD n = MAX_PATH;
+      QueryFullProcessImageNameW(p, 0, exe, &n);
+      CloseHandle(p);
+    }
+  }
+  const wchar_t *base = wcsrchr(exe, L'\\');
+  base = base ? base + 1 : exe;
+  WBuf text = {NULL, 0, 0};
+  const char *how = "none";
+  const char *why = "";
+  int u = uia_read(&text);
+  if (u < 0) {
+    how = "password";
+    text.n = 0;
+  } else if (has_words(&text)) {
+    how = "uia";
+  } else if (is_terminal(cls)) {
+    text.n = 0;
+    why = u ? "nothing-selected" : "terminal-without-uia";
+  } else {
+    text.n = 0;
+    if (clip_read(g.fg, &text, &why) > 0 && has_words(&text)) how = "clipboard";
+  }
+  if (!strcmp(how, "none") && pid && elevated(pid)) why = "elevated";
+  CoUninitialize();
+  int len = 0;
+  char *u8 = text.n && strcmp(how, "password") ? wb_utf8_n(text.p, (int)text.n, &len) : NULL;
+  char app[200], cl[200], json[640];
+  json_put(app, sizeof app, base);
+  json_put(cl, sizeof cl, cls);
+  snprintf(json, sizeof json,
+           "{\"do\":\"grabbed\",\"id\":%d,\"how\":\"%s\",\"why\":\"%s\",\"x\":%d,\"y\":%d,\"ms\":%d,\"uia\":%d,\"app\":\"%s\",\"cls\":\"%s\"}",
+           g.id, how, why, g.x, g.y, (int)(wb_now_ms() - t0), u, app, cl);
+  wb_tell(json, (const uint8_t *)u8, u8 ? (size_t)len : 0);
+  free(u8);
+  free(text.p);
+  InterlockedExchange(&grab_busy, 0);
+  return 0;
+}
+
+// The reading begun for shortcut press `id` (the pointer at x, y then): 0 where one is under way already.
+extern "C" int wb_grab_begin(int id, int x, int y) {
+  if (InterlockedCompareExchange(&grab_busy, 1, 0) != 0) return 0;
+  Grab *g = (Grab *)malloc(sizeof(Grab));
+  if (!g) {
+    InterlockedExchange(&grab_busy, 0);
+    return 0;
+  }
+  g->id = id;
+  g->x = x;
+  g->y = y;
+  g->fg = GetForegroundWindow();
+  HANDLE t = CreateThread(NULL, 0, grab_main, g, 0, NULL);
+  if (!t) {
+    free(g);
+    InterlockedExchange(&grab_busy, 0);
+    return 0;
+  }
+  CloseHandle(t);
+  return 1;
+}

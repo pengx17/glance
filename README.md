@@ -1,2 +1,172 @@
-# windows-bob
-Minimal native Windows selected-text translator inspired by PinShot
+# Windows Bob
+
+Windows 上的划词翻译：在任意程序里选中文字，按 **Ctrl+Alt+T**，光标旁弹出一张暗色小卡片，直接给出译文。没有主窗口、不占任务栏，常驻在通知区域（托盘）。
+
+技术路线沿用 PinShot（[motion-space/pinshot](https://github.com/motion-space/pinshot)）：界面和逻辑用 MoonBit 写在 mbui（still.fail 的 `libs/mbui`）上，系统相关的部分是一层很薄的 Win32 原生代码；目录也按 PinShot 的 `app/`、`scripts/`、`packaging/` 分层。
+
+## 用法
+
+| 操作 | 说明 |
+| --- | --- |
+| 选中文字 → **Ctrl+Alt+T** | 在光标旁弹出译文 |
+| **Esc**，或点卡片以外的地方 | 关闭卡片（按键和点击照常传给原来的程序） |
+| 卡片右下角「复制」 | 复制完整译文 |
+| 托盘菜单「翻译剪贴板中的文字」 | 翻译已复制的文字（适合读不到选区的程序） |
+
+- 英文等外文默认译成简体中文；选中的是中文时译成英文（`target_when_same`）。
+- 弹出卡片不会抢走焦点：原程序的光标、选区和输入法都保持不变。
+- 卡片贴着光标出现，自动避开屏幕边缘（下面放不下就放到光标上方），多显示器和不同缩放比例下按光标所在显示器的 DPI 计算大小。
+- 不显示进度条：译文到了才弹出。网络出错时卡片里直接写原因。
+- 原文超过 `max_chars`（默认 3000 字）只翻译前面这部分，卡片里会写「原文共 N 字，只翻译了前 3000 字」。
+
+### 取词方式
+
+1. **UI Automation**（优先）：读取当前焦点控件的 TextPattern 选区，不按任何键、不碰剪贴板。Word、Chrome/Edge 网页、Windows Terminal、记事本、大多数 WinUI/WPF 程序都走这条路。
+2. **模拟 Ctrl+C**（回退）：UIA 读不到时，先等你松开快捷键，再给前台程序发 Ctrl+C，读出剪贴板文字，然后把剪贴板**原样还原**（所有内存格式的数据；还原时带上 `ExcludeClipboardContentFromMonitorProcessing` 标记，不会在 Win+V 历史里多出一条）。如果这期间你自己又复制了新内容，就不还原，以免覆盖。
+   - 终端（Windows Terminal、conhost、mintty 等）**不会**走这一步：终端里 Ctrl+C 可能中断正在运行的程序。
+   - 密码框不读取。
+
+## 安装与卸载
+
+构建见下文。装到当前用户（`%LOCALAPPDATA%\Programs\WindowsBob\bob.exe`，并建开始菜单快捷方式）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\install.ps1
+```
+
+便携版：`packaging\pack-portable.ps1` 生成 `out\dist\WindowsBob-<版本>-win-x64.zip`，解压后直接运行 `bob.exe`。
+
+**卸载**：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\uninstall.ps1          # 保留配置和缓存
+powershell -ExecutionPolicy Bypass -File scripts\uninstall.ps1 -Purge   # 连 %APPDATA%\WindowsBob 一起删
+```
+
+卸载会：退出正在运行的 Bob；删除开机自启项（只删 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下名为 `WindowsBob` 的值）；删除开始菜单快捷方式、程序目录和着色器缓存（`%LOCALAPPDATA%\WindowsBob`）。Bob 不写其他注册表项，不改输入法或任何系统设置。
+
+便携版直接删掉文件夹即可；如果在托盘菜单里开过「开机时启动」，先在菜单里关掉，或运行一次 `uninstall.ps1`。
+
+## 配置
+
+托盘菜单 →「编辑配置文件」会用记事本打开 `%APPDATA%\WindowsBob\config.json`，改完后选「重新加载配置」即可生效（快捷键也会重新注册）。
+
+```json
+{
+  "hotkey": "Ctrl+Alt+T",
+  "provider": "google",
+  "target": "zh-CN",
+  "target_when_same": "en",
+  "max_chars": 3000,
+  "cache": true,
+  "fallback": "mymemory",
+  "openai": {
+    "base_url": "https://api.openai.com/v1",
+    "model": "gpt-4o-mini",
+    "api_key_env": "OPENAI_API_KEY",
+    "api_key": ""
+  },
+  "deepseek": {
+    "base_url": "https://api.deepseek.com/v1",
+    "model": "deepseek-chat",
+    "api_key_env": "DEEPSEEK_API_KEY",
+    "api_key": ""
+  }
+}
+```
+
+| 键 | 含义 |
+| --- | --- |
+| `hotkey` | 快捷键，如 `Ctrl+Alt+T`、`Ctrl+Shift+F1`、`Alt+Space`、`Win+Shift+;`。修饰键 Ctrl/Alt/Shift/Win，按键支持字母、数字、F1–F24、Space 等。单独一个字母不行（F 键可以）。 |
+| `provider` | `google`（默认，免密钥）、`openai`、`deepseek`。也可以在托盘菜单里直接切换。 |
+| `target` | 目标语言，默认 `zh-CN`。 |
+| `target_when_same` | 原文已经是中文时译成什么，默认 `en`。 |
+| `max_chars` | 一次最多翻译多少字（50–20000），默认 3000。 |
+| `cache` | 是否在本机缓存译文，默认 `true`。 |
+| `fallback` | Google 连不上或被限流时改用的免费服务，默认 `mymemory`（只用于 450 字节以内的短文本）；填 `""` 关闭。 |
+
+### 快捷键冲突
+
+快捷键被别的程序占用时，Bob 会弹出系统通知，托盘菜单第一项变成「快捷键 … 被占用，点此修改」。点它打开配置文件，把 `hotkey` 换成别的组合，保存后选「重新加载配置」。
+
+### 用自己的 API key（OpenAI / DeepSeek）
+
+推荐用环境变量，key 不落在任何文件里：
+
+```powershell
+setx OPENAI_API_KEY "sk-..."      # 或
+setx DEEPSEEK_API_KEY "sk-..."
+```
+
+`setx` 写入的是用户环境变量；Bob 每次请求时都会读一次（先读自己进程的环境，再读 `HKCU\Environment`），所以**不用重启 Bob**。然后在托盘菜单里选「OpenAI」或「DeepSeek」。
+
+也可以把 key 填到配置文件对应的 `api_key` 里（`%APPDATA%\WindowsBob` 只有你自己的账户和管理员能读）。`api_key_env` 可以改成任意变量名；`base_url`、`model` 可以换成任何 OpenAI 兼容的服务。
+
+key 只用在发往该服务的 HTTPS 请求头里：不写日志、不进缓存、不出现在错误提示中（服务返回 401 时 Bob 只显示自己的提示，不转述服务的原话，因为那里面可能带着 key 的片段）。
+
+## 数据与隐私
+
+- 选中的文字会发给你选的翻译服务（默认是 Google 翻译的公开网页端点 `translate.googleapis.com`；Google 不可用时短文本发给 MyMemory，可以用 `fallback` 关掉）。
+- 缓存：`%APPDATA%\WindowsBob\cache.json`，保存原文和译文，最多 300 条，最久未用的先删。可在配置里关掉（`cache: false`），或在托盘菜单「清空翻译缓存」。
+- 日志：`%APPDATA%\WindowsBob\bob.log`，只记事件、耗时、字数、程序名，不记原文、译文和 key；超过 1 MB 重新开始。
+- 网络请求走系统的 WinHTTP，自动使用系统代理设置。
+
+## 构建
+
+需要：Windows 10/11 x64、Visual Studio 2022（C++ 桌面开发）、Git for Windows、MoonBit 工具链（`moon`，已在 0.1.20261117 上验证）。
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -Configuration Release   # out\Release\bob.exe
+powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -Configuration Debug     # out\Debug\bob.exe
+```
+
+`scripts/fetch-stillfail.sh` 只拉取 still.fail 仓库里 `stillfail.lock` 指定提交的 `libs/mbui` 目录到 `deps/`（不需要 still.fail 的其他部分）。mbui 的 Windows 宿主编译时要用 WebView2 SDK 的头文件：设置 `MBUI_WEBVIEW2_FROM` 指向本机已有的一份可以免下载，否则会从 NuGet 拉一次。构建产物和依赖都在 `out/`、`deps/`，不进 git。
+
+### 自检
+
+```powershell
+out\Release\bob.exe --selftest                       # 快捷键解析、截断、目标语言、各服务的请求/响应解析、缓存、配置、弹窗定位
+out\Release\bob.exe --smoke "Hello, world"           # 用配置里的服务真实请求一次
+out\Release\bob.exe --smoke deepseek "Hello, world"  # 指定服务
+```
+
+### 命令行
+
+| 参数 | 作用 |
+| --- | --- |
+| （无） | 启动；已在运行时只提示一下 |
+| `--translate` | 让正在运行的 Bob 读取当前选区并翻译（和按快捷键一样） |
+| `--text "<文字>"` | 翻译给定的文字 |
+| `--config` | 用记事本打开配置文件 |
+| `--quit` | 退出正在运行的 Bob |
+
+## 代码结构
+
+```
+app/                 MoonBit + 原生层（构建时作为 mbui 旁边的一个模块）
+  main.mbt           启动、托盘菜单、取词→翻译→显示的流程
+  popup.mbt          弹出卡片（mbui 视图树）和定位计算
+  translate.mbt      各翻译服务的请求构造与响应解析（纯函数）
+  config.mbt         配置文件、快捷键解析
+  cache.mbt          本地缓存（LRU）
+  selftest.mbt       --selftest / --smoke
+  platform.mbt       原生调用声明
+  platform_win.c     单实例、托盘、全局快捷键、弹窗窗口样式与位置、关闭用的低级钩子、文件、日志、开机自启
+  grab_win.cpp       取词：UI Automation，回退到 Ctrl+C + 剪贴板还原
+  http_win.c         WinHTTP 请求（后台线程）
+assets/              图标（scripts/make-icon.ps1 生成）与资源脚本
+scripts/             build / install / uninstall / fetch-stillfail / make-icon
+packaging/           pack-portable.ps1（便携 zip）
+```
+
+## 已知限制
+
+- **以管理员身份运行的程序**：普通权限的 Bob 读不到它们的选区，也不能给它们发按键（Windows 的 UIPI 限制）。卡片会说明原因；可以复制后用托盘「翻译剪贴板中的文字」。
+- **只有快捷键，没有「划词即译」**：选中后不会自动弹出，需要按快捷键。
+- **VS Code 等 Electron 程序**：UIA 不一定拿得到选区，会回退到 Ctrl+C；VS Code 在**什么都没选**时按 Ctrl+C 会复制整行，所以此时翻译的是当前行。
+- **Chrome**：第一次被 UIA 访问时 Chrome 才开启无障碍树，偶尔第一次会回退到 Ctrl+C，之后走 UIA。
+- **终端**：只用 UIA，不发 Ctrl+C。不提供 UIA 选区的终端请复制后用托盘菜单翻译。
+- **剪贴板回退**：被复制出来的那段文字仍会被目标程序写进剪贴板历史（Win+V）一次；位图类的 GDI 格式（CF_BITMAP 等）不单独保存，靠 CF_DIB 还原。
+- **默认的 Google 端点不是官方 API**：免密钥但可能限流（429）或变更；被限流时短文本会改用 MyMemory（每天有免费额度）。需要稳定性请配 OpenAI / DeepSeek 的 key。
+- 没有 OCR、没有朗读（TTS）、没有查词典模式、没有设置界面（直接编辑 JSON）。
+- 安装包和 exe 都**没有 Authenticode 签名**，首次运行 SmartScreen 可能提示；没有自动更新（PinShot 的 ECDSA 校验更新通道尚未接入）。

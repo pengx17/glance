@@ -1,0 +1,217 @@
+// `bob.exe --selftest`: the parts that are pure, checked on the machine they run on (the shortcut's parsing, the
+// words cut and tidied, which language they go into, the services' requests and answers, the cache, the settings'
+// file, where the popup goes on a monitor and at its scale). `bob.exe --smoke [service] <words>`: one real request to a
+// service, its answer as the popup would show it.
+
+///|
+let failed : Ref[Int] = Ref(0)
+
+///|
+let passed : Ref[Int] = Ref(0)
+
+///|
+fn check(name : String, ok : Bool, got? : String = "") -> Unit {
+  if ok {
+    passed.val = passed.val + 1
+    say("PASS \{name}")
+  } else {
+    failed.val = failed.val + 1
+    say("FAIL \{name}" + (if got == "" { "" } else { ": got \{got}" }))
+  }
+}
+
+///|
+fn show_pair(p : (Int, Int)?) -> String {
+  match p {
+    Some((a, b)) => "Some(\{a}, \{b})"
+    None => "None"
+  }
+}
+
+///|
+fn show_rect(r : (Int, Int, Int, Int)) -> String {
+  let (x, y, w, h) = r
+  "\{x},\{y},\{w},\{h}"
+}
+
+///|
+fn show_answer(a : Answer) -> String {
+  match a {
+    Done(t, l) => "Done(\{t}, \{l})"
+    Failed(w) => "Failed(\{w})"
+  }
+}
+
+///|
+/// The checks run: 0 all passed, 1 some failed.
+fn selftest() -> Int {
+  // the shortcut
+  check("hotkey Ctrl+Alt+T", parse_hotkey("Ctrl+Alt+T") == Some((3, 0x54)), got=show_pair(parse_hotkey("Ctrl+Alt+T")))
+  check("hotkey spaces and case", parse_hotkey(" ctrl + shift + f1 ") == Some((6, 0x70)))
+  check("hotkey Alt+Space", parse_hotkey("Alt+Space") == Some((1, 0x20)))
+  check("hotkey Win+Shift+;", parse_hotkey("Win+Shift+;") == Some((12, 0xBA)))
+  check("hotkey F8 alone", parse_hotkey("F8") == Some((0, 0x77)))
+  check("hotkey letter alone refused", parse_hotkey("T") == None)
+  check("hotkey empty key refused", parse_hotkey("Ctrl+") == None)
+  check("hotkey unknown key refused", parse_hotkey("Ctrl+Alt+Foo") == None)
+  check("hotkey two keys refused", parse_hotkey("Ctrl+A+B") == None)
+  check("hotkey shown", hotkey_text(3, 0x54) == "Ctrl+Alt+T", got=hotkey_text(3, 0x54))
+  check("hotkey shown F12", hotkey_text(6, 0x7B) == "Ctrl+Shift+F12", got=hotkey_text(6, 0x7B))
+  // the words
+  check("clean CRLF and blanks", clean_text("  a\r\nb\r c \u{3000}") == "a\nb\n c")
+  let (short, n1) = cut_text("abc", 5)
+  check("cut short", short == "abc" && n1 == 3)
+  let long = "a".repeat(4000)
+  let (cut, n2) = cut_text(long, 3000)
+  check("cut long", char_count(cut) == 3000 && n2 == 4000, got="\{char_count(cut)} of \{n2}")
+  let (emoji, n3) = cut_text("😀😀😀", 2)
+  check("cut keeps surrogate pairs whole", emoji == "😀😀" && n3 == 3, got="\{emoji} \{n3}")
+  check("preview one line", preview_of("a\n\n b\tc", 10) == "a b c", got=preview_of("a\n\n b\tc", 10))
+  check("preview cut", preview_of("abcdef", 3) == "abc…", got=preview_of("abcdef", 3))
+  // which language
+  let d = default_config()
+  check("English into Chinese", choose_target(d, "Hello world, this is a test.") == "zh-CN")
+  check("Chinese into English", choose_target(d, "你好，世界。这是一个测试。") == "en")
+  check("Japanese into Chinese", choose_target(d, "これは日本語のテキストです。") == "zh-CN")
+  check("mixed mostly English", choose_target(d, "Use the API 接口 for requests") == "zh-CN")
+  check("lang names", lang_zh("en") == "英语" && lang_zh("zh-CN") == "中文" && lang_zh("ja") == "日语")
+  // encoding
+  check("url_encode", url_encode("a b&c/中~") == "a%20b%26c%2F%E4%B8%AD~", got=url_encode("a b&c/中~"))
+  check("jq", jq("a\"b\\\n中\u{1}") == "\"a\\\"b\\\\\\n中\\u0001\"", got=jq("a\"b\\\n中\u{1}"))
+  check("jq round trip", json_of(jq("x\"y\\z\n\t中")) == Some(Json::string("x\"y\\z\n\t中")))
+  // Google
+  let g = google_request("Hello world", "zh-CN")
+  check(
+    "google request",
+    g.verb == "POST" &&
+    g.url.has_prefix("https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=zh-CN") &&
+    g.body == "q=Hello%20world",
+  )
+  let gs = "[[[\"你好世界\",\"Hello world\",null,null,10]],null,\"en\",null,null,null,0.76,[],[[\"en\"],null,[0.76],[\"en\"]]]"
+  check("google answer", parse_google(gs) == Done("你好世界", "en"), got=show_answer(parse_google(gs)))
+  let g2 = "[[[\"第一句。\",\"First.\",null,null,10],[\"第二句。\",\"Second.\",null,null,10],[null,null,\"Dì èr\"]],null,\"en\"]"
+  check("google answer in pieces", parse_google(g2) == Done("第一句。第二句。", "en"), got=show_answer(parse_google(g2)))
+  check("google garbage", parse_google("<html>") is Failed(_))
+  check("google empty", parse_google("[[],null,\"en\"]") is Failed(_))
+  // MyMemory
+  check("mymemory request", mymemory_request("Hello", "zh-CN") is Some({ verb: "GET", .. }))
+  check("mymemory refuses long", mymemory_request("a".repeat(500), "zh-CN") is None)
+  let mm = "{\"responseData\":{\"translatedText\":\"你好\",\"match\":1},\"responseStatus\":200}"
+  check("mymemory answer", parse_mymemory(mm) == Done("你好", ""), got=show_answer(parse_mymemory(mm)))
+  check("mymemory quota", parse_mymemory("{\"responseData\":{\"translatedText\":\"MYMEMORY WARNING: YOU USED ALL\"},\"responseStatus\":200}") is Failed(_))
+  // the models
+  let l = { ..d.openai, base_url: "https://api.example.com/v1/" }
+  let r = llm_request(l, "sk-test", "Hello", "zh-CN")
+  check("llm url", r.url == "https://api.example.com/v1/chat/completions", got=r.url)
+  check("llm key in header only", r.headers.contains("Authorization: Bearer sk-test") && !r.body.contains("sk-test"))
+  match json_of(r.body) {
+    Some(Object(o)) =>
+      check("llm body", jtext(o, "model", "") == "gpt-4o-mini" && o.get("messages") is Some(Array([_, _])))
+    _ => check("llm body", false, got=r.body)
+  }
+  check("llm prompt target", llm_prompt("zh-CN").contains("Simplified Chinese"))
+  let ls = "{\"id\":\"x\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\" 你好 \"}}]}"
+  check("llm answer", parse_llm("openai", ls) == Done("你好", ""), got=show_answer(parse_llm("openai", ls)))
+  check("llm no choices", parse_llm("deepseek", "{\"choices\":[]}") is Failed(_))
+  check("401 never quotes the body", read_answer("openai", 401, "", "{\"error\":{\"message\":\"Incorrect API key provided: sk-abc\"}}") is Failed(w) && !w.contains("sk-abc"))
+  check("timeout said", read_answer("google", 0, "timeout", "") is Failed(w) && w.contains("超时"))
+  check("429 falls back", falls_back(d, "google", 429) && falls_back(d, "google", 0) && !falls_back(d, "google", 400))
+  check("no fallback when off", !falls_back({ ..d, fallback: "" }, "google", 0))
+  check("no key, no request", request_for({ ..d, openai: { ..d.openai, key_env: "" } }, "openai", "x", "zh-CN") is Err(_))
+  check("unknown service", request_for(d, "babelfish", "x", "zh-CN") is Err(_))
+  // the cache
+  let c = Cache::new(2)
+  let k1 = cache_key(d, "google", "zh-CN", "a")
+  check("cache key by language", k1 != cache_key(d, "google", "en", "a"))
+  check("cache key by model", cache_key(d, "openai", "zh-CN", "a") != cache_key({ ..d, openai: { ..d.openai, model: "gpt-4.1" } }, "openai", "zh-CN", "a"))
+  c.put("a", "A", "en")
+  c.put("b", "B", "en")
+  c.get("a") |> ignore
+  c.put("c", "C", "en")
+  check("cache lets the least used go", c.get("b") is None && c.get("a") is Some(_) && c.get("c") is Some(_))
+  let c2 = Cache::new(5)
+  c2.read(c.to_text())
+  check("cache file round trip", c2.get("a") is Some({ text: "A", .. }) && c2.get("c") is Some(_) && c2.items.length() == 2)
+  // the settings
+  check("settings default round trip", parse_config(config_text(d)) == Ok(d))
+  check("settings partial", parse_config("{\"hotkey\":\"Alt+Q\",\"cache\":false}") is Ok({ hotkey: "Alt+Q", cache: false, provider: "google", .. }))
+  check("settings with BOM", parse_config("\u{FEFF}{\"provider\":\"DeepSeek\"}") is Ok({ provider: "deepseek", .. }))
+  check("settings max_chars kept in range", parse_config("{\"max_chars\":5}") is Ok({ max_chars: 50, .. }))
+  check("settings not JSON", parse_config("hotkey = x") is Err(_))
+  // where the popup goes (left, top, right, bottom of the work area; dpi)
+  let p1 = place_popup(100, 100, 380.0, 200.0, 0, 0, 1920, 1040, 96)
+  check("place under the pointer", p1 == (84, 120, 380, 200), got=show_rect(p1))
+  let p2 = place_popup(1900, 100, 380.0, 200.0, 0, 0, 1920, 1040, 96)
+  check("place kept off the right edge", p2 == (1540, 120, 380, 200), got=show_rect(p2))
+  let p3 = place_popup(100, 1000, 380.0, 200.0, 0, 0, 1920, 1040, 96)
+  check("place above near the bottom", p3 == (84, 790, 380, 200), got=show_rect(p3))
+  let p4 = place_popup(-10, 500, 380.0, 200.0, -2560, 0, 0, 1400, 144)
+  check("place on a left monitor at 150%", p4 == (-570, 530, 570, 300), got=show_rect(p4))
+  let p5 = place_popup(100, 50, 380.0, 2000.0, 0, 0, 1920, 1040, 96)
+  check("place cut to the work area", p5 == (84, 0, 380, 1040), got=show_rect(p5))
+  let p6 = place_popup(3000, -900, 380.0, 200.0, 2560, -1080, 4480, 0, 120)
+  check("place on a monitor above at 125%", p6 == (2980, -875, 475, 250), got=show_rect(p6))
+  say("\{passed.val} passed, \{failed.val} failed")
+  if failed.val == 0 {
+    0
+  } else {
+    1
+  }
+}
+
+///|
+/// One real request: `--smoke [google|mymemory|openai|deepseek] <words>`. 0 a translation came.
+fn smoke(args : Array[String]) -> Int {
+  let wrong = load_config()
+  if wrong != "" {
+    say("settings: \{wrong}")
+  }
+  let c = config.val
+  let (p, words) = if args.length() > 2 {
+    (args[1], args[2])
+  } else if args.length() > 1 {
+    (c.provider, args[1])
+  } else {
+    (c.provider, "Hello, world! This is Windows Bob.")
+  }
+  let text = clean_text(words)
+  let target = choose_target(c, text)
+  match request_for(c, p, text, target) {
+    Err(why) => {
+      say("\{p}: \{why}")
+      1
+    }
+    Ok(r) => {
+      let got = text_of(wb_http_now(cstr(r.verb), cstr(r.url), cstr(r.headers), @utf8.encode(r.body), r.timeout))
+      let hs = StringBuilder()
+      let bs = StringBuilder()
+      let mut in_body = false
+      for ch in got {
+        if in_body {
+          bs.write_char(ch)
+        } else if ch == '\n' {
+          in_body = true
+        } else {
+          hs.write_char(ch)
+        }
+      }
+      let head = hs.to_string()
+      let body = bs.to_string()
+      let parts = head.split(" ").map(fn(s) { s.to_owned() }).collect()
+      let status = if parts.length() > 0 { @string.parse_int(parts[0]) catch { _ => 0 } } else { 0 }
+      let err = if parts.length() > 1 { parts[1] } else { "" }
+      let ms = if parts.length() > 2 { parts[2] } else { "?" }
+      match read_answer(p, status, if err == "-" { "" } else { err }, body) {
+        Done(t, src) => {
+          say("\{provider_name(p)}: \{status} in \{ms} ms, \{lang_zh(src)} → \{lang_zh(target)}")
+          say(t)
+          0
+        }
+        Failed(why) => {
+          say("\{provider_name(p)}: \{status} \{err} in \{ms} ms: \{why}")
+          1
+        }
+      }
+    }
+  }
+}

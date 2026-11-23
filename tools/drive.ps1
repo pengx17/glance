@@ -1,0 +1,236 @@
+param(
+  [ValidateSet("chrome", "vscode", "terminal")]
+  [string]$Phase = "chrome",
+  [string]$Out = "$PWD\shots"
+)
+# Drives the installed Windows Bob on this desktop for one program: a window of that program opened with English words,
+# the words selected, the pointer put at their end, Ctrl+Alt+T pressed (only once that program's window is in front),
+# the popup photographed, Escape pressed, the window closed. Nothing is typed anywhere else: every key goes only after
+# the window in front is checked to be the one opened here.
+$ErrorActionPreference = 'Stop'
+New-Item -ItemType Directory -Force $Out | Out-Null
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing, System.Windows.Forms
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Collections.Generic;
+public static class D {
+  public delegate bool EnumProc(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc p, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint a, uint b, bool on);
+  [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
+  [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
+  [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+  [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint code, uint type);
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int n);
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+  [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
+  public static List<IntPtr> Windows(uint pid) {
+    var l = new List<IntPtr>();
+    EnumWindows((h, x) => { uint p; GetWindowThreadProcessId(h, out p); if (p == pid && IsWindowVisible(h)) l.Add(h); return true; }, IntPtr.Zero);
+    return l;
+  }
+  public static string Cls(IntPtr h) { var s = new StringBuilder(256); GetClassName(h, s, 256); return s.ToString(); }
+  public static string Title(IntPtr h) { var s = new StringBuilder(512); GetWindowText(h, s, 512); return s.ToString(); }
+  public static void Key(byte vk, bool up) { keybd_event(vk, (byte)MapVirtualKey(vk, 0), up ? 2u : 0u, UIntPtr.Zero); }
+  public static bool Front(IntPtr h) {
+    IntPtr fg = GetForegroundWindow();
+    uint p; uint t1 = GetWindowThreadProcessId(fg, out p); uint t2 = GetCurrentThreadId();
+    AttachThreadInput(t2, t1, true);
+    ShowWindow(h, 9);
+    BringWindowToTop(h);
+    SetForegroundWindow(h);
+    AttachThreadInput(t2, t1, false);
+    return GetForegroundWindow() == h;
+  }
+  public static int Cloaked(IntPtr h) { int v = 0; DwmGetWindowAttribute(h, 14, out v, 4); return v; }
+}
+"@
+# (this process's coordinates the screen's own pixels: UIA's rectangles, the pointer and the photographs agree)
+[void][D]::SetThreadDpiAwarenessContext([IntPtr](-4))
+
+function Log([string]$s) { "{0:HH:mm:ss.fff} {1}" -f (Get-Date), $s }
+
+function Bob-Popup {
+  $bob = Get-Process bob -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "*\Programs\WindowsBob\bob.exe" } | Select-Object -First 1
+  if (-not $bob) { return $null }
+  foreach ($h in [D]::Windows([uint32]$bob.Id)) {
+    $r = New-Object D+RECT; [void][D]::GetWindowRect($h, [ref]$r)
+    if (($r.Right - $r.Left) -gt 50 -and [D]::Cloaked($h) -eq 0) { return @{ h = $h; r = $r } }
+  }
+  return $null
+}
+
+function Wait-Window([scriptblock]$find, [int]$ms = 20000) {
+  $t = [Diagnostics.Stopwatch]::StartNew()
+  while ($t.ElapsedMilliseconds -lt $ms) {
+    $h = & $find
+    if ($h) { return $h }
+    Start-Sleep -Milliseconds 200
+  }
+  throw "window did not come"
+}
+
+function Shot([string]$name, $rect) {
+  $w = $rect.Right - $rect.Left; $h = $rect.Bottom - $rect.Top
+  $bmp = New-Object System.Drawing.Bitmap $w, $h
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $g.CopyFromScreen($rect.Left, $rect.Top, 0, 0, (New-Object System.Drawing.Size $w, $h))
+  $g.Dispose()
+  $path = Join-Path $Out $name
+  $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
+  $bmp.Dispose()
+  Log "shot $path ${w}x$h"
+}
+
+function Selection-Rect {
+  $el = [System.Windows.Automation.AutomationElement]::FocusedElement
+  for ($i = 0; $i -lt 6 -and $el; $i++) {
+    $tp = $null
+    if ($el.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref]$tp)) {
+      $sel = $tp.GetSelection()
+      if ($sel.Length -gt 0) {
+        $rs = $sel[0].GetBoundingRectangles()
+        if ($rs.Length -gt 0) { return $rs }
+      }
+    }
+    $el = [System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($el)
+  }
+  return $null
+}
+
+function Press-Hotkey([IntPtr]$h) {
+  if ([D]::GetForegroundWindow() -ne $h) { throw "not in front: $([D]::Cls([D]::GetForegroundWindow())) '$([D]::Title([D]::GetForegroundWindow()))'" }
+  [D]::Key(0x11, $false); [D]::Key(0x12, $false); [D]::Key(0x54, $false)
+  Start-Sleep -Milliseconds 40
+  [D]::Key(0x54, $true); [D]::Key(0x12, $true); [D]::Key(0x11, $true)
+  Log "pressed Ctrl+Alt+T in $([D]::Cls($h))"
+}
+
+$bobLog = Join-Path $env:APPDATA "WindowsBob\bob.log"
+$logAt = if (Test-Path $bobLog) { (Get-Item $bobLog).Length } else { 0 }
+$tmp = Join-Path $env:TEMP "windows-bob-drive"
+New-Item -ItemType Directory -Force $tmp | Out-Null
+$words = "Windows Bob translates the words you select in any program. Press the shortcut, and a small card appears right next to your pointer with the translation, without stealing focus from the window you are reading."
+$started = @()
+$target = $null
+try {
+  if ($Phase -eq "chrome") {
+    $html = Join-Path $tmp "page.html"
+    @"
+<!doctype html><html><head><meta charset="utf-8"><title>Windows Bob test page</title>
+<style>body{font:18px/1.6 'Segoe UI',sans-serif;margin:64px 96px;color:#222;background:#fafaf9}h1{font-size:26px;margin:0 0 24px}p{max-width:760px}</style></head>
+<body><h1>Selected-text translation</h1><p id="p">$words</p><p style="color:#888">Second paragraph, not selected.</p>
+<script>window.addEventListener('load',()=>{document.body.focus();const r=document.createRange();r.selectNodeContents(document.getElementById('p'));const s=getSelection();s.removeAllRanges();s.addRange(r);});</script>
+</body></html>
+"@ | Set-Content -Encoding UTF8 $html
+    $prof = Join-Path $tmp "chrome-profile"
+    $chrome = "C:\Program Files\Google\Chrome\Application\chrome.exe"
+    $p = Start-Process -FilePath $chrome -ArgumentList "--user-data-dir=`"$prof`"", "--no-first-run", "--no-default-browser-check", "--force-renderer-accessibility", "--window-position=360,220", "--window-size=1500,900", "--new-window", "`"file:///$($html -replace '\\','/')`"" -PassThru
+    $started += $p
+    $target = Wait-Window {
+      Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" | Where-Object { $_.CommandLine -like "*windows-bob-drive*" -and $_.CommandLine -notlike "*--type=*" } |
+        ForEach-Object { [D]::Windows([uint32]$_.ProcessId) } | Where-Object { [D]::Title($_) -like "*Windows Bob test page*" } | Select-Object -First 1
+    }
+    Start-Sleep -Milliseconds 1500
+  } elseif ($Phase -eq "vscode") {
+    $file = Join-Path $tmp "notes.txt"
+    $words | Set-Content -Encoding UTF8 $file
+    $prof = Join-Path $tmp "vscode-profile"
+    $code = Join-Path $env:LOCALAPPDATA "Programs\Microsoft VS Code\Code.exe"
+    $p = Start-Process -FilePath $code -ArgumentList "--user-data-dir", "`"$prof`"", "--extensions-dir", "`"$prof-ext`"", "--disable-workspace-trust", "--new-window", "`"$file`"" -PassThru
+    $started += $p
+    $target = Wait-Window {
+      Get-CimInstance Win32_Process -Filter "Name='Code.exe'" | Where-Object { $_.CommandLine -like "*windows-bob-drive*" } |
+        ForEach-Object { [D]::Windows([uint32]$_.ProcessId) } | Where-Object { [D]::Title($_) -like "*notes.txt*" } | Select-Object -First 1
+    } 40000
+    Start-Sleep -Milliseconds 2500
+  } elseif ($Phase -eq "terminal") {
+    $file = Join-Path $tmp "terminal.txt"
+    $words | Set-Content -Encoding ASCII $file
+    $before = @(Get-Process WindowsTerminal -ErrorAction SilentlyContinue | ForEach-Object { [D]::Windows([uint32]$_.Id) })
+    Start-Process -FilePath "wt.exe" -ArgumentList "-w", "new", "--title", "BobTerminalTest", "cmd", "/k", "type `"$file`""
+    $target = Wait-Window {
+      Get-Process WindowsTerminal -ErrorAction SilentlyContinue | ForEach-Object { [D]::Windows([uint32]$_.Id) } |
+        Where-Object { $before -notcontains $_ -and [D]::Title($_) -like "*BobTerminalTest*" } | Select-Object -First 1
+    }
+    Start-Sleep -Milliseconds 1500
+  }
+  Log "window $([D]::Cls($target)) '$([D]::Title($target))'"
+  if (-not [D]::Front($target)) { Start-Sleep -Milliseconds 300; [void][D]::Front($target) }
+  Start-Sleep -Milliseconds 300
+  if ([D]::GetForegroundWindow() -ne $target) { throw "could not bring the test window to the front" }
+  # the words selected
+  if ($Phase -eq "vscode") {
+    [D]::Key(0x11, $false); [D]::Key(0x41, $false); [D]::Key(0x41, $true); [D]::Key(0x11, $true)
+    Start-Sleep -Milliseconds 300
+  } elseif ($Phase -eq "terminal") {
+    $root = [System.Windows.Automation.AutomationElement]::FromHandle($target)
+    $cond = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::IsTextPatternAvailableProperty), $true
+    $term = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
+    $tp = $term.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern)
+    $found = $tp.DocumentRange.FindText("Press the shortcut", $false, $false)
+    if (-not $found) { throw "words not found in the terminal" }
+    [void]$found.ExpandToEnclosingUnit([System.Windows.Automation.Text.TextUnit]::Line)
+    $found.Select()
+    Start-Sleep -Milliseconds 300
+  }
+  $rects = Selection-Rect
+  if ($rects) {
+    $last = $rects[$rects.Length - 1]
+    [void][D]::SetCursorPos([int]($last.Right - 6), [int]($last.Top + $last.Height / 2))
+    Log ("selection rect {0}" -f (($rects | ForEach-Object { "$([int]$_.Left),$([int]$_.Top) $([int]$_.Width)x$([int]$_.Height)" }) -join '; '))
+  } else {
+    $r = New-Object D+RECT; [void][D]::GetWindowRect($target, [ref]$r)
+    [void][D]::SetCursorPos([int](($r.Left + $r.Right) / 2), [int]($r.Top + 260))
+    Log "no selection rectangle from UIA: pointer put in the window"
+  }
+  Start-Sleep -Milliseconds 200
+  Press-Hotkey $target
+  $pop = Wait-Window { Bob-Popup } 15000
+  Start-Sleep -Milliseconds 700
+  $pop = Bob-Popup
+  $pr = $pop.r
+  Log "popup at $($pr.Left),$($pr.Top) $($pr.Right - $pr.Left)x$($pr.Bottom - $pr.Top); front still: $([D]::Cls([D]::GetForegroundWindow()))"
+  $vs = [System.Windows.Forms.SystemInformation]::VirtualScreen
+  $full = New-Object D+RECT; $full.Left = $vs.Left; $full.Top = $vs.Top; $full.Right = $vs.Right; $full.Bottom = $vs.Bottom
+  $tr = New-Object D+RECT; [void][D]::GetWindowRect($target, [ref]$tr)
+  $c = New-Object D+RECT
+  $c.Left = [Math]::Max($tr.Left, [Math]::Min($pr.Left, $tr.Left + 40) - 40)
+  $c.Top = [Math]::Max($full.Top, [Math]::Min($pr.Top, $tr.Top) )
+  $c.Right = [Math]::Min($full.Right, [Math]::Max($pr.Right, $tr.Left + 1200) + 40)
+  $c.Bottom = [Math]::Min($full.Bottom, $pr.Bottom + 40)
+  Shot "$Phase-closeup.png" $c
+  Shot "$Phase-fullscreen.png" $full
+  Shot "$Phase-popup.png" $pr
+  # Escape closes it
+  [D]::Key(0x1B, $false); [D]::Key(0x1B, $true)
+  Start-Sleep -Milliseconds 500
+  Log "after Escape the popup is $(if (Bob-Popup) { 'still shown' } else { 'gone' })"
+} finally {
+  if ($target) { [void][D]::PostMessage($target, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) }
+  Start-Sleep -Milliseconds 800
+  if ($Phase -eq "chrome" -or $Phase -eq "vscode") {
+    Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "*windows-bob-drive*" -and ($_.Name -eq 'chrome.exe' -or $_.Name -eq 'Code.exe') } |
+      ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+  }
+  if (Test-Path $bobLog) {
+    $fs = [IO.File]::Open($bobLog, 'Open', 'Read', 'ReadWrite'); $null = $fs.Seek($logAt, 'Begin')
+    "--- bob.log"
+    (New-Object IO.StreamReader($fs)).ReadToEnd()
+    $fs.Close()
+  }
+}
