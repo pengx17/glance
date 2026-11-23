@@ -58,7 +58,14 @@ fn main {
   wb_post_ready()
   @hostapi.window_hold()
   @hostapi.window_setup(40.0, 30.0, card_w, 160.0)
-  @ui.run("Windows Bob", popup_window, theme=fn() { theme_kept })
+  // (the popup a window of its own beside the first, which shows nothing and is kept hidden: own_popup)
+  @ui.set_window_tree(fn(_wid, _what) {
+    fn(root) {
+      @ui.set_tree_theme(fn() { theme_kept })
+      popup_window(root)
+    }
+  })
+  @ui.run("Windows Bob", fn(_root) { () }, theme=fn() { theme_kept })
 }
 
 // ---- the settings applied ----
@@ -182,7 +189,14 @@ fn told(json : String, bytes : Bytes?) -> Unit {
       translate_words(jint(o, "x", 0), jint(o, "y", 0), words, "arg")
     }
     "http" => answered(o, words)
+    "shown" => popup_shown()
+    // (the popup's first frame, drawn out of sight: hidden till it is placed)
+    "built" =>
+      if !pop_up.val {
+        wb_popup_hide()
+      }
     "dismissed" => {
+      popup_gone()
       dismissed_upto.val = jint(o, "seq", 0)
       if job.val is Some(j) {
         log("dismissed (\{jtext(o, "by", "")}) while \{j.provider} was asked")

@@ -100,6 +100,7 @@ double wb_now_ms(void) {
 #define WM_WB_DISMISS (WM_APP + 62)
 #define WM_WB_HIDE (WM_APP + 63)
 #define WB_UNCLOAK_TIMER 21
+#define WB_HIDE_TIMER 22  // (the popup hidden here where the app's going did not hide it in time)
 #define WB_HOTKEY_ID 1
 #define WB_TEXT_COPY 0x424F4254  // WM_COPYDATA's mark: text to translate, from `bob.exe --text`
 
@@ -228,16 +229,31 @@ static HANDLE hook_thread;
 static DWORD hook_thread_id;
 static volatile LONG session_on;
 
-static HWND popup_hwnd(void) { return (HWND)mb_app_hwnd_of(0); }
+// The popup: a window of mbui's beside the first (made see-through by mb_app_next_clear, wb_popup_own), the first kept
+// hidden; its card drawn by the app with a margin round it for its shadow (popup_inset, pixels: left, top, right,
+// bottom), which is not the card.
+static int popup_wid;
+static int popup_inset[4];
+static int popup_leaving;  // closed, its going under way (the app hides it at its end): placed again, it comes in anew
+static HWND popup_hwnd(void) { return popup_wid > 0 ? (HWND)mb_app_hwnd_of(popup_wid) : NULL; }
+
+// Whether the screen's point `pt` is on the card (not its shadow's margin).
+static int on_card(POINT pt) {
+  HWND p = popup_hwnd();
+  RECT r;
+  if (!p || !popup_up || !GetWindowRect(p, &r)) return 0;
+  r.left += popup_inset[0];
+  r.top += popup_inset[1];
+  r.right -= popup_inset[2];
+  r.bottom -= popup_inset[3];
+  return PtInRect(&r, pt);
+}
 
 static LRESULT CALLBACK mouse_ll(int code, WPARAM wp, LPARAM lp) {
   if (code == HC_ACTION && session_on &&
       (wp == WM_LBUTTONDOWN || wp == WM_RBUTTONDOWN || wp == WM_MBUTTONDOWN || wp == WM_XBUTTONDOWN)) {
     const MSLLHOOKSTRUCT *m = (const MSLLHOOKSTRUCT *)lp;
-    HWND p = popup_hwnd();
-    RECT r;
-    int inside = p && popup_up && GetWindowRect(p, &r) && PtInRect(&r, m->pt);
-    if (!inside) PostMessageW(tray_hwnd, WM_WB_DISMISS, 0, 0);
+    if (!on_card(m->pt)) PostMessageW(tray_hwnd, WM_WB_DISMISS, 0, 0);
   }
   return CallNextHookEx(NULL, code, wp, lp);
 }
@@ -286,14 +302,25 @@ static void hooks_off(void) {
   hook_thread_id = 0;
 }
 
-// ---- the popup (mbui's window 0) ----
+// ---- the popup shown and hidden ----
+//
+// How it comes in and goes is the app's (its card's alpha and place, mbui's motion): here it is only shown kept out of
+// sight (DWM's cloak) till a frame of what it shows now is drawn, then uncovered and the app told {"do":"shown"} (its
+// coming in begins then); hidden once the app is through with its going.
 
 static void popup_hide_now(void) {
   HWND h = popup_hwnd();
   popup_up = 0;
-  if (tray_hwnd) KillTimer(tray_hwnd, WB_UNCLOAK_TIMER);
+  popup_leaving = 0;
+  if (tray_hwnd) {
+    KillTimer(tray_hwnd, WB_UNCLOAK_TIMER);
+    KillTimer(tray_hwnd, WB_HIDE_TIMER);
+  }
   if (h) ShowWindow(h, SW_HIDE);
 }
+
+// The popup hidden (its going over).
+void wb_popup_hide(void) { popup_hide_now(); }
 
 // The session over: the popup hidden, the hooks let go.
 void wb_session_end(void) {
@@ -349,25 +376,33 @@ static LRESULT CALLBACK tray_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_WB_DISMISS:
       if (!session_on) return 0;
-      wb_session_end();
+      hooks_off();
+      popup_leaving = 1;
+      SetTimer(h, WB_HIDE_TIMER, 400, NULL);
       {
         char json[96];
         snprintf(json, sizeof json, "{\"do\":\"dismissed\",\"by\":\"%s\",\"seq\":%d}", wp == 1 ? "escape" : "click", grab_seq);
         wb_tell(json, NULL, 0);
       }
       return 0;
-    case WM_WB_HIDE:
-      if (!popup_up) {
-        HWND p = popup_hwnd();
-        if (p) ShowWindow(p, SW_HIDE);
-      }
+    case WM_WB_HIDE: {
+      HWND first = (HWND)mb_app_hwnd_of(0);
+      if (first) ShowWindow(first, SW_HIDE);
       return 0;
+    }
     case WM_TIMER:
+      if (wp == WB_HIDE_TIMER) {
+        KillTimer(h, WB_HIDE_TIMER);
+        if (!session_on) popup_hide_now();
+      }
       if (wp == WB_UNCLOAK_TIMER) {
         KillTimer(h, WB_UNCLOAK_TIMER);
         HWND p = popup_hwnd();
         BOOL no = FALSE;
-        if (p) DwmSetWindowAttribute(p, DWMWA_CLOAK, &no, sizeof no);
+        if (p && popup_up) {
+          DwmSetWindowAttribute(p, DWMWA_CLOAK, &no, sizeof no);
+          wb_tell("{\"do\":\"shown\"}", NULL, 0);
+        }
       }
       return 0;
     case WM_WB_TRAY:
@@ -481,7 +516,9 @@ static LRESULT CALLBACK popup_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_
       InvalidateRect(h, NULL, FALSE);
       return 0;
     case WM_CLOSE:
-      wb_session_end();
+      hooks_off();
+      popup_leaving = 1;
+      if (tray_hwnd) SetTimer(tray_hwnd, WB_HIDE_TIMER, 400, NULL);
       {
         char json[96];
         snprintf(json, sizeof json, "{\"do\":\"dismissed\",\"by\":\"close\",\"seq\":%d}", grab_seq);
@@ -500,39 +537,43 @@ static LRESULT CALLBACK popup_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_
   return DefSubclassProc(h, msg, wp, lp);
 }
 
-// Window 0 made the popup, and hidden: no frame of the system's, not on the taskbar nor in Alt+Tab, over the others,
-// never activated (WS_EX_NOACTIVATE), rounded by DWM with its shadow and a hairline edge.
-int32_t wb_popup_own(void) {
-  HWND h = popup_hwnd();
+// The app's windows made what they are: window 0 (mbui's first, which the app draws nothing in) hidden for good, not
+// on the taskbar; window `wid` (made see-through: mb_app_next_clear) the popup: over the others, never activated
+// (WS_EX_NOACTIVATE), not on the taskbar nor in Alt+Tab, no corners, edge or shadow of DWM's (the card draws its own),
+// hidden till it is placed. 1 done.
+extern void mb_app_next_clear(void);
+void wb_next_clear(void) { mb_app_next_clear(); }
+
+int32_t wb_popup_own(int32_t wid) {
+  HWND first = (HWND)mb_app_hwnd_of(0);
+  if (first) {
+    LONG_PTR ex0 = GetWindowLongPtrW(first, GWL_EXSTYLE);
+    SetWindowLongPtrW(first, GWL_EXSTYLE, (ex0 & ~(LONG_PTR)WS_EX_APPWINDOW) | WS_EX_TOOLWINDOW);
+    ShowWindow(first, SW_HIDE);
+    if (tray_hwnd) PostMessageW(tray_hwnd, WM_WB_HIDE, 0, 0);
+  }
+  HWND h = (HWND)mb_app_hwnd_of(wid);
   if (!h) return 0;
-  LONG_PTR style = GetWindowLongPtrW(h, GWL_STYLE);
-  style &= ~(LONG_PTR)(WS_OVERLAPPEDWINDOW);
-  style |= WS_POPUP;
-  SetWindowLongPtrW(h, GWL_STYLE, style);
+  popup_wid = wid;
   LONG_PTR ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
   ex &= ~(LONG_PTR)WS_EX_APPWINDOW;
   ex |= WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST;
   SetWindowLongPtrW(h, GWL_EXSTYLE, ex);
-  DWM_WINDOW_CORNER_PREFERENCE corner = DWMWCP_ROUND;
+  DWM_WINDOW_CORNER_PREFERENCE corner = DWMWCP_DONOTROUND;
   DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &corner, sizeof corner);
-  COLORREF edge = RGB(0x3A, 0x3D, 0x46);
-  DwmSetWindowAttribute(h, 34 /* DWMWA_BORDER_COLOR */, &edge, sizeof edge);
-  BOOL dark = TRUE;
-  DwmSetWindowAttribute(h, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof dark);
+  COLORREF no_border = 0xFFFFFFFEu;  // DWMWA_COLOR_NONE
+  DwmSetWindowAttribute(h, 34 /* DWMWA_BORDER_COLOR */, &no_border, sizeof no_border);
   BOOL no = TRUE;
   DwmSetWindowAttribute(h, DWMWA_TRANSITIONS_FORCEDISABLED, &no, sizeof no);
-  // (DWM's shadow round a popup: its frame rendered, reaching into the client by a pixel)
-  enum DWMNCRENDERINGPOLICY p = DWMNCRP_ENABLED;
-  DwmSetWindowAttribute(h, DWMWA_NCRENDERING_POLICY, &p, sizeof p);
-  MARGINS m = {1, 1, 1, 1};
-  DwmExtendFrameIntoClientArea(h, &m);
   SetWindowSubclass(h, popup_proc, 1, 0);
-  SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_HIDEWINDOW);
-  ShowWindow(h, SW_HIDE);
-  // (hidden again once mbui is through starting: it shows window 0 itself after its first frame, where this is called)
-  if (tray_hwnd) PostMessageW(tray_hwnd, WM_WB_HIDE, 0, 0);
+  // (its first frame drawn out of the screens' reach, its card made and laid out with it, so the first popup is
+  // measured as every other is; hidden once that frame is drawn: {"do":"built"}, wb_popup_hide)
+  SetWindowPos(h, HWND_TOPMOST, -32000, -32000, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
   return 1;
 }
+
+// The popup's card made (its first frame): told back as {"do":"built"}, between frames.
+void wb_post_built(void) { wb_tell("{\"do\":\"built\"}", NULL, 0); }
 
 // The monitor nearest (x, y) (the screen's pixels): "left,top,right,bottom,dpi" of its work area.
 moonbit_bytes_t wb_monitor_at(int32_t x, int32_t y) {
@@ -547,20 +588,27 @@ moonbit_bytes_t wb_monitor_at(int32_t x, int32_t y) {
   return wb_text(s);
 }
 
-// The popup at x, y, w by h (the screen's pixels), over the others, shown without the keyboard: kept out of sight
-// (DWM's cloak) for its first frames, so what it showed last time is never seen before what it shows now.
-void wb_popup_place(int32_t x, int32_t y, int32_t w, int32_t h) {
+// The popup's window at x, y, w by h (the screen's pixels), its card inset by l, t, r, b within it (the shadow's margin),
+// over the others, shown without the keyboard: kept out of sight (DWM's cloak) for its first frames, so what it showed
+// last time is never seen before what it shows now.
+void wb_popup_place(int32_t x, int32_t y, int32_t w, int32_t h, int32_t l, int32_t t, int32_t r, int32_t b) {
   HWND hw = popup_hwnd();
   if (!hw) return;
-  int was = popup_up;
+  int was = popup_up && !popup_leaving;
+  popup_leaving = 0;
   if (!was) {
     BOOL on = TRUE;
     DwmSetWindowAttribute(hw, DWMWA_CLOAK, &on, sizeof on);
   }
+  if (tray_hwnd) KillTimer(tray_hwnd, WB_HIDE_TIMER);
+  popup_inset[0] = l;
+  popup_inset[1] = t;
+  popup_inset[2] = r;
+  popup_inset[3] = b;
   SetWindowPos(hw, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
   InvalidateRect(hw, NULL, FALSE);
   popup_up = 1;
-  if (!was && tray_hwnd) SetTimer(tray_hwnd, WB_UNCLOAK_TIMER, 60, NULL);
+  if (!was && tray_hwnd) SetTimer(tray_hwnd, WB_UNCLOAK_TIMER, 40, NULL);
 }
 
 // How the popup stands: "visible V cloaked C rect x,y,w,h" (for the log).
@@ -576,6 +624,30 @@ moonbit_bytes_t wb_popup_state(void) {
   snprintf(s, sizeof s, "hwnd %p visible %d cloaked %d rect %ld,%ld,%ldx%ld", (void *)h, h ? IsWindowVisible(h) : -1, cloaked,
            r.left, r.top, r.right - r.left, r.bottom - r.top);
   return wb_text(s);
+}
+
+// ---- the popup dragged ----
+//
+// A press on the card (not on its button) and the pointer moved: the window follows the pointer, by our own SetWindowPos
+// (not the system's move loop, which would activate it and take the keyboard from the program the words were read in).
+
+static POINT drag_from;
+static RECT drag_rect;
+
+void wb_drag_begin(void) {
+  HWND h = popup_hwnd();
+  if (!h) return;
+  GetCursorPos(&drag_from);
+  GetWindowRect(h, &drag_rect);
+}
+
+void wb_drag_move(void) {
+  HWND h = popup_hwnd();
+  if (!h) return;
+  POINT p;
+  GetCursorPos(&p);
+  SetWindowPos(h, NULL, drag_rect.left + (p.x - drag_from.x), drag_rect.top + (p.y - drag_from.y), 0, 0,
+               SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
 // ---- files, the log, the environment ----

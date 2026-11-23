@@ -119,16 +119,46 @@ extern "C" fn wb_tray_on() -> Int = "wb_tray_on"
 extern "C" fn wb_hotkey(mods : Int, vk : Int) -> Int = "wb_hotkey"
 
 ///|
-/// Window 0 made the popup (no frame, not on the taskbar, over the others, never activated) and hidden: 1 done.
-extern "C" fn wb_popup_own() -> Int = "wb_popup_own"
+/// The next window opened (@ui.window_open_here) see-through where nothing is drawn.
+extern "C" fn wb_next_clear() -> Unit = "wb_next_clear"
+
+///|
+/// Window `wid` (see-through) made the popup (no frame, not on the taskbar, over the others, never activated) and
+/// hidden, window 0 hidden for good: 1 done.
+extern "C" fn wb_popup_own(wid : Int) -> Int = "wb_popup_own"
+
+///|
+/// {"do":"built"} told back on "wb" (the popup's card made, as its window's first frame is drawn).
+extern "C" fn wb_post_built() -> Unit = "wb_post_built"
+
+///|
+/// The popup hidden (its going over).
+extern "C" fn wb_popup_hide() -> Unit = "wb_popup_hide"
+
+///|
+/// The popup dragged: the press (where the pointer and the window are kept) and each move (the window following).
+extern "C" fn wb_drag_begin() -> Unit = "wb_drag_begin"
+
+///|
+extern "C" fn wb_drag_move() -> Unit = "wb_drag_move"
 
 ///|
 /// The work area of the monitor nearest (x, y) (the screen's pixels): "left,top,right,bottom,dpi".
 extern "C" fn wb_monitor_at(x : Int, y : Int) -> Bytes = "wb_monitor_at"
 
 ///|
-/// The popup at x, y, w by h (the screen's pixels), shown without taking the keyboard.
-extern "C" fn wb_popup_place(x : Int, y : Int, w : Int, h : Int) -> Unit = "wb_popup_place"
+/// The popup's window at x, y, w by h (the screen's pixels), its card inset by l, t, r, b in it (the shadow's margin),
+/// shown without taking the keyboard: told back {"do":"shown"} as it is uncovered.
+extern "C" fn wb_popup_place(
+  x : Int,
+  y : Int,
+  w : Int,
+  h : Int,
+  l : Int,
+  t : Int,
+  r : Int,
+  b : Int,
+) -> Unit = "wb_popup_place"
 
 ///|
 /// How the popup's window stands now: "visible V cloaked C rect x,y,w,h" (the log's).

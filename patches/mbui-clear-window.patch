@@ -1,0 +1,110 @@
+Windows Bob's change to mbui (still.fail's libs/mbui at stillfail.lock): a window beside the first may be made
+see-through where nothing is drawn (mb_app_next_clear before @ui.window_open_here): a popup without the system's frame
+or a redirection bitmap, its ground cleared to nothing, so the app draws its own card with superellipse corners and
+its own shadow, as PinShot's toast does.
+
+diff --git a/libs/mbui/src/host/win_app.c b/libs/mbui/src/host/win_app.c
+index 11e72202c..cc62ddd30 100644
+--- a/libs/mbui/src/host/win_app.c
++++ b/libs/mbui/src/host/win_app.c
+@@ -1484,7 +1484,19 @@ static char *utf8_of(const WCHAR *s, int n) {
+ // spec says; one of a role where the last of the role was left as it closed (roles_kept), a second of a role open
+ // beside the first of it down and to the right of the last one opened, never over it. Out of sight (cloaked) till its
+ // first frame, drawn in the round of frames under way or the next, is on the screen (held_shown_now).
++#ifndef WS_EX_NOREDIRECTIONBITMAP
++#define WS_EX_NOREDIRECTIONBITMAP 0x00200000L
++#endif
++// The next window opened see-through where nothing is drawn (mb_app_next_clear): a popup with no frame of the system's,
++// no redirection bitmap, not on the taskbar; its ground cleared to nothing (mb_render_clear).
++static int next_win_clear;
++void mb_app_next_clear(void) { next_win_clear = 1; }
++void mb_render_clear(int wid, int on);
++
+ static int win_open(moonbit_string_t what) {
++  // (asked for this window alone: taken now, so a window not made leaves none for the next one opened)
++  int clear = next_win_clear;
++  next_win_clear = 0;
+   if (!hwnd || !*win_class) return 0;
+   int wid = 0;
+   for (int k = 1; k < MB_WINS; k++)
+@@ -1552,8 +1564,8 @@ static int win_open(moonbit_string_t what) {
+   jv_free(&spec);
+   free(u);
+   win_making = wid;
+-  HWND h = CreateWindowExW(0, win_class, title, WS_OVERLAPPEDWINDOW, x, y, cx, cy, NULL, NULL, GetModuleHandleW(NULL),
+-                           NULL);
++  HWND h = CreateWindowExW(clear ? (WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW) : 0, win_class, title,
++                           clear ? WS_POPUP : WS_OVERLAPPEDWINDOW, x, y, cx, cy, NULL, NULL, GetModuleHandleW(NULL), NULL);
+   win_making = -1;
+   if (!h) {
+     win_slot_fresh(w);
+@@ -1562,17 +1574,19 @@ static int win_open(moonbit_string_t what) {
+   w->h = h;
+   w->scale = GetDpiForWindow(h) / 96.0;
+   // (an inset window's frame without the title bar, as the first's: WM_NCCALCSIZE)
+-  SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
++  if (!clear) SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+   ImmAssociateContextEx(h, NULL, 0);
+   if (!mb_render_open(wid, h)) {
+     win_slot_fresh(w);
+     DestroyWindow(h);
+     return 0;
+   }
+-  title_dark_of(h);
++  if (clear) mb_render_clear(wid, 1);
++  else title_dark_of(h);
+   drop_start(wid);
+   w->held = cloak(h, TRUE) ? 1 : 0;
+-  ShowWindow(h, SW_SHOW);
++  // (a see-through one never takes the keyboard as it is made: a popup over another program's window)
++  ShowWindow(h, clear ? SW_SHOWNOACTIVATE : SW_SHOW);
+   w->want_frame = 1;
+   return wid;
+ }
+diff --git a/libs/mbui/src/host/win_render.cpp b/libs/mbui/src/host/win_render.cpp
+index 563ab7cbd..bbe1dc31a 100644
+--- a/libs/mbui/src/host/win_render.cpp
++++ b/libs/mbui/src/host/win_render.cpp
+@@ -96,6 +96,8 @@ struct RenderWin {
+   int dirty_n, dirty_whole, dirty_told;
+   // a picture the frame drawn last had none of yet (drawn without it): the next drawn whole
+   int pictures_missing;
++  // see-through where nothing is drawn (mb_render_clear): its ground cleared to nothing, not to the frame's colour
++  int clear;
+ };
+ static RenderWin render_wins[MB_WINS];
+ static RenderWin *rw = &render_wins[0];
+@@ -139,6 +141,12 @@ void mb_render_use(int wid) {
+   if (wid >= 0 && wid < MB_WINS) rw = &render_wins[wid];
+ }
+ 
++// Window `wid` see-through where nothing is drawn (a window made without a redirection bitmap, its composition's swap
++// chain's alpha composed over what is under it): its ground cleared to nothing.
++extern "C" void mb_render_clear(int wid, int on) {
++  if (wid >= 0 && wid < MB_WINS) render_wins[wid].clear = on ? 1 : 0;
++}
++
+ // the numbers of an instance (src/ui/scene.mbt)
+ #define MB_INST 60
+ 
+@@ -1585,7 +1593,7 @@ static void draw_banded(const float *f, int32_t start, int32_t end, int32_t coun
+ // the frame's in the vertex buffer, submit's); NULL, all of it, cleared to the ground.
+ static void encode(ID3D11RenderTargetView *target, int pw, int ph, int32_t count, const float *bg,
+                    const float *f, const D3D11_RECT *part = NULL) {
+-  float clear[4] = {bg[0], bg[1], bg[2], 1};
++  float clear[4] = {rw->clear ? 0.0f : bg[0], rw->clear ? 0.0f : bg[1], rw->clear ? 0.0f : bg[2], rw->clear ? 0.0f : 1.0f};
+   encode_missing = 0;
+   ctx->OMSetRenderTargets(1, &target, NULL);
+   cut_on = part != NULL;
+@@ -1690,7 +1698,10 @@ static int submit(const double *inst, int32_t count, double r, double g, double
+   float *gr = f + n;
+   memset(gr, 0, MB_INST * sizeof(float));
+   gr[0] = -16.0f; gr[1] = -16.0f; gr[2] = (float)vw + 32.0f; gr[3] = (float)vh + 32.0f;
+-  gr[8] = (float)r; gr[9] = (float)g; gr[10] = (float)b; gr[11] = 1.0f;
++  gr[8] = rw->clear ? 0.0f : (float)r;
++  gr[9] = rw->clear ? 0.0f : (float)g;
++  gr[10] = rw->clear ? 0.0f : (float)b;
++  gr[11] = rw->clear ? 0.0f : 1.0f;
+   gr[16] = -1e9f; gr[17] = -1e9f; gr[18] = 1e9f; gr[19] = 1e9f;
+   ctx->Unmap(vbuf, 0);
+   last_count = count;

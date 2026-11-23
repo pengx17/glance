@@ -1,5 +1,5 @@
 param(
-  [ValidateSet("chrome", "vscode", "terminal")]
+  [ValidateSet("chrome", "vscode", "terminal", "film")]
   [string]$Phase = "chrome",
   [string]$Out = "$PWD\shots"
 )
@@ -124,6 +124,25 @@ function Shot([string]$name, $rect) {
   Log "shot $path ${w}x$h"
 }
 
+# Frames of the screen's `rect` taken as fast as they come for `ms`, each with its time: what a motion looks like.
+function Film([string]$name, $rect, [int]$ms, [scriptblock]$first) {
+  $w = $rect.Right - $rect.Left; $h = $rect.Bottom - $rect.Top
+  $bmp = New-Object System.Drawing.Bitmap $w, $h
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $t = [Diagnostics.Stopwatch]::StartNew()
+  if ($first) { & $first }
+  $i = 0
+  $times = @()
+  while ($t.ElapsedMilliseconds -lt $ms) {
+    $g.CopyFromScreen($rect.Left, $rect.Top, 0, 0, (New-Object System.Drawing.Size $w, $h))
+    $bmp.Save((Join-Path $Out ("{0}-{1:D3}.png" -f $name, $i)), [System.Drawing.Imaging.ImageFormat]::Png)
+    $times += $t.ElapsedMilliseconds
+    $i++
+  }
+  $g.Dispose(); $bmp.Dispose()
+  Log "film ${name}: $i frames over $ms ms at $($times -join ',')"
+}
+
 function Selection-Rect {
   $el = [System.Windows.Automation.AutomationElement]::FocusedElement
   for ($i = 0; $i -lt 6 -and $el; $i++) {
@@ -150,6 +169,7 @@ $logAt = if (Test-Path $bobLog) { (Get-Item $bobLog).Length } else { 0 }
 $tmp = Join-Path $env:TEMP "windows-bob-drive"
 New-Item -ItemType Directory -Force $tmp | Out-Null
 $words = switch ($Phase) {
+  "film" { "Motion should explain, not decorate: the card rises a few points as it appears, and fades as it goes." }
   "chrome" { "Good tools stay out of the way. Select a sentence in any window, press the shortcut, and its translation shows up right beside your pointer, while the page you are reading keeps the keyboard and the selection." }
   "vscode" { "The quick brown fox jumps over the lazy dog. Clipboard fallback: when UI Automation exposes no selection, Bob copies it and puts your clipboard back." }
   default { "Terminals expose their selection through UI Automation, so Bob reads it without sending Ctrl+C." }
@@ -158,7 +178,7 @@ $started = @()
 $target = $null
 $termRects = $null
 try {
-  if ($Phase -eq "chrome") {
+  if ($Phase -eq "chrome" -or $Phase -eq "film") {
     $html = Join-Path $tmp "page.html"
     @"
 <!doctype html><html><head><meta charset="utf-8"><title>Windows Bob test page</title>
@@ -243,6 +263,15 @@ try {
   }
   Start-Sleep -Milliseconds 200
   $clipBefore = Clip-Print
+  if ($Phase -eq "film") {
+    # (where the card will come: below the pointer, as wide as its window can be; filmed from the press of the keys)
+    $cp = New-Object D+POINT; [void][D]::GetCursorPos([ref]$cp)
+    $fr = New-Object D+RECT; $fr.Left = $cp.X - 120; $fr.Top = $cp.Y - 20; $fr.Right = $cp.X + 760; $fr.Bottom = $cp.Y + 480
+    Film "in" $fr 900 { Press-Hotkey $target }
+    Start-Sleep -Milliseconds 300
+    if ([D]::GetForegroundWindow() -eq $target) { Film "out" $fr 400 { [D]::Key(0x1B, $false); [D]::Key(0x1B, $true) } }
+    return
+  }
   Press-Hotkey $target
   try { $pop = Wait-Window { Bob-Popup } 8000 } catch { Bob-Popup -Say; throw }
   Start-Sleep -Milliseconds 700
@@ -265,6 +294,18 @@ try {
   Shot "$Phase-popup.png" $pr
   $clipAfter = Clip-Print
   Log "clipboard $(if ($clipBefore -eq $clipAfter) { 'as it was' } else { 'CHANGED' }): $clipAfter"
+  if ($Phase -eq "chrome") {
+    # dragged by its card (its first line of words, not its button): it follows the pointer, the program keeps the keyboard
+    $k = 1.5
+    $sx = [int]($pr.Left + 26 * $k + 30); $sy = [int]($pr.Top + 20 * $k + 20)
+    [D]::Drag($sx, $sy, $sx + 300, $sy + 80)
+    Start-Sleep -Milliseconds 300
+    $moved = Bob-Popup
+    if ($moved) {
+      Log ("after a drag of 300,80 the popup is at {0},{1} (from {2},{3}); front: {4}" -f $moved.r.Left, $moved.r.Top, $pr.Left, $pr.Top, [D]::Cls([D]::GetForegroundWindow()))
+      Shot "$Phase-dragged.png" $full
+    } else { Log "after the drag the popup is gone" }
+  }
   # Escape closes it (pressed only in the test window; else the popup is closed by a message)
   if ([D]::GetForegroundWindow() -eq $target) {
     [D]::Key(0x1B, $false); [D]::Key(0x1B, $true)

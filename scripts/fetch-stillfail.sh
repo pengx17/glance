@@ -9,6 +9,15 @@ COMMIT="$(tr -d ' \r\n' < "$ROOT/stillfail.lock")"
 DIR="$ROOT/deps/stillfail"
 REPO="${STILLFAIL_REPO:-https://github.com/AFK-surf/still.fail.git}"
 patched() {
+  # (a patch changed since it was applied: neither applies nor comes off as it is now, so the tree is taken back to
+  # the commit and every patch applied again)
+  for p in "$ROOT"/patches/*.patch; do
+    [ -f "$p" ] || continue
+    if ! git -C "$DIR" apply --check "$p" 2>/dev/null && ! git -C "$DIR" apply --reverse --check "$p" 2>/dev/null; then
+      git -C "$DIR" checkout -- .
+      break
+    fi
+  done
   for p in "$ROOT"/patches/*.patch; do
     [ -f "$p" ] || continue
     if git -C "$DIR" apply --check "$p" 2>/dev/null; then

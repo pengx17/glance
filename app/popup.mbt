@@ -1,12 +1,16 @@
 // The popup: what Bob shows by the pointer once a translation is there (never a progress bar: nothing shows until there
-// is something to read). mbui's window 0, made what it is by wb_popup_own as its tree is first built: no frame, not on
-// the taskbar, over the others, never taking the keyboard from the program the words were read in. One card, dark as
-// PinShot's panels are: the words read (one line, muted), the translation, a note where the words were cut, and a foot
-// with the languages and the service, and 复制.
+// is something to read). A window of mbui's beside the first, made see-through (patches/mbui-clear-window.patch) and
+// then what it is by wb_popup_own: no frame, not on the taskbar, over the others, never taking the keyboard from the
+// program the words were read in. In it one card, drawn here with superellipse corners (mbui's own), a hairline edge
+// and a soft shadow in the margin round it: the words read (muted), the translation, a note where the words were cut,
+// and a foot with the languages and the service, and 复制. It can be dragged by any part of it but its button.
+//
+// It comes in rising a few points as it turns opaque (170 ms, ease-out) once its window is uncovered with its first
+// frame drawn, and goes fading (110 ms) as Escape or a click outside closes it, its window hidden after.
 //
 // Its size is the card's, laid out at its width (View::laid_size, in points) before it is placed; where it goes is
 // worked out here (place_popup: under the pointer, kept inside the work area of the pointer's monitor at that
-// monitor's scale), and the window put there by wb_popup_place.
+// monitor's scale), and the window put there by wb_popup_place with the shadow's margin round the card.
 
 ///|
 let pop_src : @signals.Signal[String] = @signals.signal("")
@@ -38,108 +42,166 @@ let pop_card : Ref[@view.View?] = Ref(None)
 let card_w : Double = 380.0
 
 ///|
-let ground : Int64 = 0x1C1E23FFL
+/// The shadow's margin round the card (points: left, top, right, bottom), the window's beyond the card.
+let halo : (Double, Double, Double, Double) = (26.0, 20.0, 26.0, 32.0)
 
 ///|
-let ink_main : Int64 = 0xF3F5F8FFL
+let card_ground : Int64 = 0x2C2F37FFL
 
 ///|
-let ink_soft : Int64 = 0xC5CAD3FFL
+let card_edge : Int64 = 0xFFFFFF2EL
 
 ///|
-let ink_muted : Int64 = 0x8C929EFFL
+let ink_main : Int64 = 0xF7F8FAFFL
 
 ///|
-let ink_faint : Int64 = 0x6E7480FFL
+let ink_soft : Int64 = 0xD9DDE4FFL
 
 ///|
-let ink_warn : Int64 = 0xE5B567FFL
+let ink_muted : Int64 = 0xAAB0BBFFL
 
 ///|
-let ink_error : Int64 = 0xFF8F87FFL
+let ink_faint : Int64 = 0x949BA7FFL
+
+///|
+let ink_warn : Int64 = 0xF2C47CFFL
+
+///|
+let ink_error : Int64 = 0xFF9E95FFL
+
+///|
+/// The card coming or going: (a count, so each asking is a change; 0 out of sight, 1 coming in, 2 going).
+let pop_anim : @signals.Signal[(Int, Int)] = @signals.signal((0, 0))
+
+///|
+fn pop_animate(kind : Int) -> Unit {
+  let (n, _) = pop_anim.untracked()
+  pop_anim.set((n + 1, kind))
+}
+
+///|
+/// Whether the popup is up as the app sees it (placed, not closed since).
+let pop_up : Ref[Bool] = Ref(false)
 
 ///|
 let theme_kept : @ui.Theme = @ui.Theme::dark()
 
 ///|
 fn popup_window(root : @view.View) -> Unit {
-  root.box(fn(bg) { bg.over(Is(true)).ground(Is(ground)) |> ignore }) |> ignore
-  root.box(fn(card) {
-    pop_card.val = Some(card)
-    card
-    .width(Is(Some(card_w)))
-    .shrink(Is(0.0))
-    .padding(Is((16.0, 13.0, 16.0, 11.0)))
-    .gap(Is(7.0))
+  root.box(fn(room) {
+    room.over(Is(true)).padding(Is(halo)).lines_up(Is(Some(Start))).lies_along(Is(Start)) |> ignore
+    room.box(fn(card) { card_of(card) }) |> ignore
+  })
+  |> ignore
+  wb_post_built()
+}
+
+///|
+fn card_of(card : @view.View) -> Unit {
+  pop_card.val = Some(card)
+  let shown = @motion.NodeWay::new(0.0)
+  card.reacts(fn() { pop_anim.get() }, at_start=false, fn(a) {
+    let (_, kind) = a
+    if kind == 1 {
+      shown.go(card, 1.0, @motion.tween(170.0, ease=Out))
+    } else if kind == 2 {
+      shown.go(card, 0.0, @motion.tween(110.0, ease=Out))
+      card.at_moment(card.cause_at() + 120.0, fn() { if pop_anim.untracked().1 == 2 { wb_popup_hide() } }, later=true)
+      |> ignore
+    } else {
+      shown.put(0.0)
+    }
+  })
+  card
+  .width(Is(Some(card_w)))
+  .shrink(Is(0.0))
+  .padding(Is((17.0, 14.0, 17.0, 12.0)))
+  .gap(Is(7.0))
+  .radius(Is(16.0))
+  .ground(Is(card_ground))
+  .edge(Is((1.0, card_edge)))
+  .shadow(Is((12.0, 5.0, 0x00000075L)))
+  .alpha(By(fn() { shown.shown(card) }))
+  .drawn_off(By(fn() { (0.0, 8.0 * (1.0 - shown.shown(card))) }))
+  .on_drag(fn(d) {
+    match d.kind {
+      Down => wb_drag_begin()
+      Moved => wb_drag_move()
+      _ => ()
+    }
+  })
+  |> ignore
+  card_words(card)
+}
+
+///|
+fn card_words(card : @view.View) -> Unit {
+  card.box(fn(s) {
+    s
+    .laid_nowhere(By(fn() { pop_src.get() == "" }))
+    .words(By(fn() { pop_src.get() }), look={
+      ..@view.words_plain,
+      size: 12.0,
+      line: 17.0,
+      max_lines: 2,
+    })
+    .ink(Is(ink_muted))
     |> ignore
-    card.box(fn(s) {
-      s
-      .laid_nowhere(By(fn() { pop_src.get() == "" }))
-      .words(By(fn() { pop_src.get() }), look={
+  })
+  |> ignore
+  card.box(fn(t) {
+    t
+    .words(By(fn() { pop_text.get() }), look={
+      ..@view.words_plain,
+      size: 15.0,
+      line: 23.0,
+      max_lines: 20,
+    })
+    .ink(By(fn() {
+      match pop_kind.get() {
+        2 => ink_error
+        1 => ink_soft
+        _ => ink_main
+      }
+    }))
+    |> ignore
+  })
+  |> ignore
+  card.box(fn(n) {
+    n
+    .laid_nowhere(By(fn() { pop_note.get() == "" }))
+    .words(By(fn() { pop_note.get() }), look={
+      ..@view.words_plain,
+      size: 11.5,
+      line: 16.0,
+    })
+    .ink(Is(ink_warn))
+    |> ignore
+  })
+  |> ignore
+  card.box(fn(foot) {
+    foot
+    .row(Is(true))
+    .lines_up(Is(Some(Middle)))
+    .gap(Is(8.0))
+    .min_height(Is(Some(22.0)))
+    |> ignore
+    foot.box(fn(m) {
+      m
+      .grow(Is(1.0))
+      .shrink(Is(1.0))
+      .min_width(Is(Some(0.0)))
+      .words(By(fn() { pop_meta.get() }), look={
         ..@view.words_plain,
-        size: 12.0,
-        line: 17.0,
-        max_lines: 2,
+        size: 11.0,
+        line: 15.0,
+        wrap: false,
       })
-      .ink(Is(ink_muted))
+      .ink(Is(ink_faint))
       |> ignore
     })
     |> ignore
-    card.box(fn(t) {
-      t
-      .words(By(fn() { pop_text.get() }), look={
-        ..@view.words_plain,
-        size: 15.0,
-        line: 23.0,
-        max_lines: 20,
-      })
-      .ink(By(fn() {
-        match pop_kind.get() {
-          2 => ink_error
-          1 => ink_soft
-          _ => ink_main
-        }
-      }))
-      |> ignore
-    })
-    |> ignore
-    card.box(fn(n) {
-      n
-      .laid_nowhere(By(fn() { pop_note.get() == "" }))
-      .words(By(fn() { pop_note.get() }), look={
-        ..@view.words_plain,
-        size: 11.5,
-        line: 16.0,
-      })
-      .ink(Is(ink_warn))
-      |> ignore
-    })
-    |> ignore
-    card.box(fn(foot) {
-      foot
-      .row(Is(true))
-      .lines_up(Is(Some(Middle)))
-      .gap(Is(8.0))
-      .min_height(Is(Some(22.0)))
-      |> ignore
-      foot.box(fn(m) {
-        m
-        .grow(Is(1.0))
-        .shrink(Is(1.0))
-        .min_width(Is(Some(0.0)))
-        .words(By(fn() { pop_meta.get() }), look={
-          ..@view.words_plain,
-          size: 11.0,
-          line: 15.0,
-          wrap: false,
-        })
-        .ink(Is(ink_faint))
-        |> ignore
-      })
-      |> ignore
-      copy_button(foot)
-    })
-    |> ignore
+    copy_button(foot)
   })
   |> ignore
 }
@@ -161,11 +223,11 @@ fn copy_button(parent : @view.View) -> Unit {
     .on_press(copy_translation)
     .ground(By(fn() {
       if b.pressed() {
-        0x3B3F49FFL
+        0x555A67FFL
       } else if b.pointed() {
-        0x2F323AFFL
+        0x494E5AFFL
       } else {
-        0x26292FFFL
+        0x3C404AFFL
       }
     }))
     |> ignore
@@ -242,18 +304,24 @@ fn place_popup(
 }
 
 ///|
-/// Whether window 0 has been made the popup (wb_popup_own: it is made as the run's frames begin, after the tree).
+/// Whether the popup's window is made (as the run's first message between frames comes: window 0 is there then).
 let popup_owned : Ref[Bool] = Ref(false)
 
 ///|
 fn own_popup() -> Unit {
-  if !popup_owned.val && wb_popup_own() == 1 {
+  if popup_owned.val {
+    return
+  }
+  wb_next_clear()
+  let wid = @ui.window_open_here("popup")
+  if wid > 0 && wb_popup_own(wid) == 1 {
     popup_owned.val = true
   }
 }
 
 ///|
-/// The popup shown for the pointer at (ax, ay), at the size its card is laid out at now.
+/// The popup shown for the pointer at (ax, ay), at the size its card is laid out at now: its card placed by
+/// place_popup, its window that and the shadow's margin round it.
 fn popup_show(ax : Int, ay : Int) -> Unit {
   own_popup()
   let (w, h) = match pop_card.val {
@@ -265,9 +333,37 @@ fn popup_show(ax : Int, ay : Int) -> Unit {
     return
   }
   let (x, y, pw, ph) = place_popup(ax, ay, w, h, m[0], m[1], m[2], m[3], m[4])
-  wb_popup_place(x, y, pw, ph)
+  let k = (if m[4] > 0 { m[4] } else { 96 }).to_double() / 96.0
+  let (hl, ht, hr, hb) = halo
+  let l = (hl * k).round().to_int()
+  let t = (ht * k).round().to_int()
+  let r = (hr * k).round().to_int()
+  let b = (hb * k).round().to_int()
+  // (out of sight till its window is uncovered, {"do":"shown"}: it comes in from there; already up, it stays)
+  if pop_up.val {
+    pop_animate(1)
+  } else {
+    pop_animate(0)
+  }
+  pop_up.val = true
+  wb_popup_place(x - l, y - t, pw + l + r, ph + t + b, l, t, r, b)
   @hostapi.request_frame()
   log("popup: card \{w.round().to_int()}x\{h.round().to_int()} pt at dpi \{m[4]}, placed \{x},\{y} \{pw}x\{ph}; \{text_of(wb_popup_state())}")
+}
+
+///|
+/// The popup's window uncovered (its first frame drawn): the card comes in.
+fn popup_shown() -> Unit {
+  if pop_up.val {
+    pop_animate(1)
+  }
+}
+
+///|
+/// The popup closed (Escape, a click outside it): the card goes, its window hidden after (card_of).
+fn popup_gone() -> Unit {
+  pop_up.val = false
+  pop_animate(2)
 }
 
 ///|
