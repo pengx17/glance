@@ -31,6 +31,7 @@ Windows 上的划词翻译：在任意程序里选中文字，按 **Ctrl+Alt+T**
 
 1. **UI Automation**（优先）：读取当前焦点控件的 TextPattern 选区，不按任何键、不碰剪贴板。Word、Chrome/Edge 网页、Windows Terminal、记事本、大多数 WinUI/WPF 程序都走这条路。
    - 例外：在浏览器（Chrome、Edge、Firefox、Brave 等）或 Word / Outlook / OneNote 里读到**多行**时，为了拿到 HTML 保留格式，会再走一次下面的复制（剪贴板同样原样还原）；复制失败就用 UIA 读到的纯文字。只选一行时不复制。
+   - 走复制时，程序如果同时往剪贴板放了 HTML（比如 monoid 复制消息时），就按 HTML 保留格式；VS Code 等代码编辑器复制出的 HTML 只是代码配色，不用。
 2. **模拟 Ctrl+C**（回退）：UIA 读不到时，先等你松开快捷键，再给前台程序发 Ctrl+C，读出剪贴板文字，然后把剪贴板**原样还原**（所有内存格式的数据；还原时带上 `ExcludeClipboardContentFromMonitorProcessing` 标记，不会在 Win+V 历史里多出一条）。如果这期间你自己又复制了新内容，就不还原，以免覆盖。
    - 终端（Windows Terminal、conhost、mintty 等）**不会**走这一步：终端里 Ctrl+C 可能中断正在运行的程序。
    - 密码框不读取。

@@ -8,7 +8,8 @@
 //                back only where nothing newer was copied meanwhile. Never in a terminal (Ctrl+C there may stop what
 //                runs), never while a modifier is still held. Also where UI Automation read more than a line in a
 //                program whose copies carry HTML (a browser, Word: rich_app), for its shape (lists, headings, code):
-//                the HTML it copied after the words, "html" saying how many of the bytes beside are it.
+//                the HTML it copied after the words, "html" saying how many of the bytes beside are it. Copied in
+//                any other program but a code editor, its HTML is taken too where it puts some.
 //   "password"   the focused element is a password field: nothing read.
 //   "none"       nothing selected, or nothing could be read ("why" says: "elevated" when the program runs as
 //                administrator, which a normal run may not read from nor send keys to).
@@ -400,6 +401,17 @@ static int rich_app(const wchar_t *exe) {
   return 0;
 }
 
+// Whether program `exe` is a code editor: what it copies as HTML is its code coloured (a monospaced block of spans),
+// not a shape of words; its words are taken alone.
+static int code_editor(const wchar_t *exe) {
+  static const wchar_t *apps[] = {L"code.exe", L"code - insiders.exe", L"cursor.exe", L"windsurf.exe", L"zed.exe",
+                                  L"devenv.exe", L"idea64.exe", L"pycharm64.exe", L"webstorm64.exe", L"rider64.exe",
+                                  L"clion64.exe", L"goland64.exe", L"sublime_text.exe", L"notepad++.exe", NULL};
+  for (int i = 0; apps[i]; i++)
+    if (!_wcsicmp(exe, apps[i])) return 1;
+  return 0;
+}
+
 // Whether the words read hold more than one line (their ends' blanks not counted): a shape worth keeping.
 static int many_lines(const WBuf *b) {
   size_t s = 0, e = b->n;
@@ -483,6 +495,8 @@ static DWORD WINAPI grab_main(void *arg) {
   char *html = NULL;
   int hlen = 0;
   int rich = rich_app(base);
+  // (copied in any other program but a code editor: its HTML taken where it puts some, a page of ours as a browser's)
+  int html_too = !code_editor(base);
   int u = uia_read(&text, g.fg, is_terminal(cls));
   if (u < 0) {
     how = "password";
@@ -509,7 +523,7 @@ static DWORD WINAPI grab_main(void *arg) {
     why = u ? "nothing-selected" : "terminal-without-uia";
   } else {
     text.n = 0;
-    if (clip_read(g.fg, &text, &why, rich ? &html : NULL, rich ? &hlen : NULL) > 0 && has_words(&text)) how = "clipboard";
+    if (clip_read(g.fg, &text, &why, html_too ? &html : NULL, html_too ? &hlen : NULL) > 0 && has_words(&text)) how = "clipboard";
   }
   if (strcmp(how, "clipboard")) {
     free(html);
