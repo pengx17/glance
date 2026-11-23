@@ -200,7 +200,13 @@ try {
 <script>window.addEventListener('load',()=>{document.body.focus();const r=document.createRange();r.selectNodeContents(document.getElementById('p'));const s=getSelection();s.removeAllRanges();s.addRange(r);});</script>
 </body></html>
 "@ | Set-Content -Encoding UTF8 $html
+    # (a profile of its own, made anew each time: a test Chrome left from a run before, or one of its pages offered back,
+    # would take the focus or the selection from the page)
+    Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" | Where-Object { $_.CommandLine -like "*glance-drive*" } |
+      ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    Start-Sleep -Milliseconds 500
     $prof = Join-Path $tmp "chrome-profile"
+    Remove-Item -Recurse -Force $prof -ErrorAction SilentlyContinue
     $chrome = "C:\Program Files\Google\Chrome\Application\chrome.exe"
     $p = Start-Process -FilePath $chrome -ArgumentList "--user-data-dir=`"$prof`"", "--no-first-run", "--no-default-browser-check", "--force-renderer-accessibility", "--window-position=260,140", "--window-size=2000,1180", "--new-window", "`"file:///$($html -replace '\\','/')`"" -PassThru
     $started += $p
@@ -351,7 +357,7 @@ try {
 } finally {
   if ($target) { [void][D]::PostMessage($target, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) }
   Start-Sleep -Milliseconds 800
-  if ($Phase -eq "chrome" -or $Phase -eq "vscode") {
+  if ($Phase -ne "terminal") {
     Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "*glance-drive*" -and ($_.Name -eq 'chrome.exe' -or $_.Name -eq 'Code.exe') } |
       ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
   }

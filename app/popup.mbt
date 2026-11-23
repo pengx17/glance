@@ -276,7 +276,7 @@ let pop_full : Ref[String] = Ref("")
 let pop_card : Ref[@view.View?] = Ref(None)
 
 ///|
-let card_w : Double = 380.0
+let card_w : Double = 360.0
 
 ///|
 /// The shadow's margin round the card (points: left, top, right, bottom), the window's beyond the card.
@@ -351,8 +351,8 @@ fn card_of(card : @view.View) -> Unit {
   card
   .width(Is(Some(card_w)))
   .shrink(Is(0.0))
-  .padding(Is((16.0, 10.0, 16.0, 14.0)))
-  .gap(Is(6.0))
+  .padding(Is((14.0, 8.0, 14.0, 12.0)))
+  .gap(Is(5.0))
   .alpha(By(fn() { shown.shown(card) }))
   .drawn_off(By(fn() { (0.0, 8.0 * (1.0 - shown.shown(card))) }))
   .on_drag(fn(d) {
@@ -375,8 +375,8 @@ fn card_words(card : @view.View) -> Unit {
     head
     .row(Is(true))
     .lines_up(Is(Some(Middle)))
-    .gap(Is(8.0))
-    .min_height(Is(Some(24.0)))
+    .gap(Is(6.0))
+    .min_height(Is(Some(20.0)))
     |> ignore
     head.box(fn(m) {
       m
@@ -385,8 +385,8 @@ fn card_words(card : @view.View) -> Unit {
       .min_width(Is(Some(0.0)))
       .words(By(fn() { pop_meta.get() }), look={
         ..@view.words_plain,
-        size: 11.0,
-        line: 15.0,
+        size: 10.5,
+        line: 14.0,
         wrap: false,
       })
       .ink(Is(ink_faint))
@@ -401,8 +401,8 @@ fn card_words(card : @view.View) -> Unit {
     .laid_nowhere(By(fn() { pop_src.get() == "" }))
     .words(By(fn() { pop_src.get() }), look={
       ..@view.words_plain,
-      size: 12.0,
-      line: 17.0,
+      size: 11.5,
+      line: 16.0,
       max_lines: 2,
     })
     .ink(Is(ink_muted))
@@ -414,8 +414,8 @@ fn card_words(card : @view.View) -> Unit {
     .laid_nowhere(By(fn() { pop_note.get() == "" }))
     .words(By(fn() { pop_note.get() }), look={
       ..@view.words_plain,
-      size: 11.5,
-      line: 16.0,
+      size: 11.0,
+      line: 15.0,
     })
     .ink(Is(ink_warn))
     |> ignore
@@ -438,12 +438,12 @@ fn card_words(card : @view.View) -> Unit {
     .laid_nowhere(By(fn() { !waiting() }))
     .row(Is(true))
     .lines_up(Is(Some(Middle)))
-    .height(Is(Some(23.0)))
+    .height(Is(Some(21.0)))
     |> ignore
     c.box(fn(bar) {
       bar
       .width(Is(Some(2.0)))
-      .height(Is(Some(16.0)))
+      .height(Is(Some(14.0)))
       .radius(Is(1.0))
       .ground(Is(ink_soft))
       .alpha(By(fn() { glow.shown(c) }))
@@ -460,7 +460,7 @@ fn card_words(card : @view.View) -> Unit {
         rv_rev.get() |> ignore
         reveal_runs()
       }),
-      look={ ..@view.words_plain, size: 15.0, line: 23.0, max_lines: 20 },
+      look={ ..@view.words_plain, size: 13.5, line: 21.0, max_lines: 20 },
     )
     .ink(By(fn() {
       match pop_kind.get() {
@@ -483,9 +483,9 @@ fn copy_button(parent : @view.View) -> Unit {
     let ready = fn() { pop_kind.get() == 0 && rv_done.get() }
     b.reacts(ready, fn(on) { if on { seen.go(b, 1.0, @motion.tween(180.0, ease=Out)) } else { seen.put(0.0) } })
     b
-    .height(Is(Some(22.0)))
-    .padding(Is((9.0, 0.0, 9.0, 0.0)))
-    .radius(Is(6.0))
+    .height(Is(Some(19.0)))
+    .padding(Is((7.0, 0.0, 7.0, 0.0)))
+    .radius(Is(5.0))
     .shrink(Is(0.0))
     .lines_up(Is(Some(Middle)))
     .lies_along(Is(Middle))
@@ -508,9 +508,9 @@ fn copy_button(parent : @view.View) -> Unit {
       w
       .words(By(fn() { if pop_copied.get() { "已复制" } else { "复制" } }), look={
         ..@view.words_plain,
-        size: 11.5,
+        size: 10.5,
         weight: 500,
-        line: 15.0,
+        line: 14.0,
         wrap: false,
       })
       .ink(By(fn() { if b.pointed() { ink_main } else { ink_soft } }))

@@ -1,7 +1,8 @@
 param(
   [string]$Build = "C:\Users\pengx\Documents\GitHub\glance\out\Release\glance.exe",
   [string]$Out = "$PWD\shots",
-  # mock: tools/mock-sse.ps1, no key; deepseek: DeepSeek itself, its key from DEEPSEEK_API_KEY in this environment
+  # mock: tools/mock-sse.ps1, no key; deepseek: DeepSeek itself, its key from DEEPSEEK_API_KEY (this environment's or
+  # the person's)
   [ValidateSet("mock", "deepseek")]
   [string]$Provider = "mock",
   [int]$FilmMs = 0
@@ -28,7 +29,8 @@ New-Item -ItemType Directory -Force $data | Out-Null
 Remove-Item "$data\cache.json" -ErrorAction SilentlyContinue
 $mock = $null
 if ($Provider -eq "deepseek") {
-  if (-not $env:DEEPSEEK_API_KEY) { throw "DEEPSEEK_API_KEY is not set in this environment" }
+  # (Glance reads it from its own environment, else from the person's: HKCU\Environment, as setx leaves it)
+  if (-not $env:DEEPSEEK_API_KEY -and -not [Environment]::GetEnvironmentVariable("DEEPSEEK_API_KEY", "User")) { throw "DEEPSEEK_API_KEY is not set" }
   '{ "provider": "deepseek", "deepseek": { "api_key_env": "DEEPSEEK_API_KEY", "api_key": "" } }' | Set-Content -Encoding UTF8 "$data\config.json"
   if (-not $FilmMs) { $FilmMs = 7000 }
 } else {

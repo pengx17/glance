@@ -140,7 +140,7 @@ out\Release\glance.exe --smoke deepseek "Hello, world"  # 指定服务
 
 `tools/drive.ps1 -Phase chrome|terminal|vscode` 在当前桌面上：开一个测试窗口（Chrome 用独立的临时 profile，VS Code 用独立的临时 user-data-dir，Windows Terminal 开新窗口）写入英文 → 选中 → 把鼠标放到选区末尾 → 按 Ctrl+Alt+T → 截图（特写、整屏、卡片）→ 按 Esc，Chrome 那一轮再按一次快捷键并点卡片外面验证「点外面关闭」，最后关掉测试窗口。每次按键前都会确认前台窗口确实是它自己开的测试窗口，不是就停下。剪贴板只记录格式列表和文本哈希，用来核对还原，不记录内容。它会动真实的鼠标和键盘，请在没人用这台电脑时运行。
 
-`tools/stream-test.ps1 [-Provider mock|deepseek]` 录流式显示：临时退出已安装的 Glance，用单独的数据目录（`GLANCE_DATA_DIR`）起一个测试实例，接本地模拟的流式服务（`tools/mock-sse.ps1`，不需要 key）或 DeepSeek（key 只从当前进程的 `DEEPSEEK_API_KEY` 环境变量读，不写进配置），跑 `drive.ps1 -Phase stream` 连续抓帧，最后关掉测试实例、重新启动已安装的 Glance。抓帧前会等屏幕空闲（不在 still.fail 的任务里运行时，半分钟内有人动过键盘鼠标就直接不跑）。
+`tools/stream-test.ps1 [-Provider mock|deepseek]` 录流式显示：临时退出已安装的 Glance，用单独的数据目录（`GLANCE_DATA_DIR`）起一个测试实例，接本地模拟的流式服务（`tools/mock-sse.ps1`，不需要 key）或 DeepSeek（key 从 `DEEPSEEK_API_KEY` 环境变量读：当前进程的，或用户环境变量里的，不写进配置），跑 `drive.ps1 -Phase stream` 连续抓帧，最后关掉测试实例、重新启动已安装的 Glance。抓帧前会等屏幕空闲（不在 still.fail 的任务里运行时，半分钟内有人动过键盘鼠标就直接不跑）。
 
 ### 命令行
 
