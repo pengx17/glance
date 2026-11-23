@@ -1,7 +1,7 @@
-// What Windows Bob asks of the system, and nothing of its UI: one set of calls, answered on Windows by platform_win.c
+// What Glance asks of the system, and nothing of its UI: one set of calls, answered on Windows by platform_win.c
 // (the run, the icon, the shortcut, the popup's window, files), grab_win.cpp (the selection read) and http_win.c (the
 // translation services). Text crosses as UTF-8 (paths and names ending in a NUL: cstr); what happens outside the frames
-// comes on the channel "wb" (main.mbt).
+// comes on the channel "gl" (main.mbt).
 
 ///|
 /// `s` as the native side reads a path or a name: UTF-8 ending in a NUL.
@@ -19,137 +19,137 @@ fn text_of(b : Bytes) -> String {
 /// The run begun: 1 it is the one run; 0 another runs, told `again` (0 say so, 1 open the settings, 2 quit, 3
 /// translate the selection) or handed `text` (UTF-8, empty: none) to translate: this one ends.
 #borrow(text)
-extern "C" fn wb_start(again : Int, text : Bytes) -> Int = "wb_start"
+extern "C" fn gl_start(again : Int, text : Bytes) -> Int = "gl_start"
 
 ///|
 /// The run's arguments after the program's name, one a line.
-extern "C" fn wb_args() -> Bytes = "wb_args"
+extern "C" fn gl_args() -> Bytes = "gl_args"
 
 ///|
 /// The run ended, its icon taken away first.
-extern "C" fn wb_quit() -> Unit = "wb_quit"
+extern "C" fn gl_quit() -> Unit = "gl_quit"
 
 ///|
 /// The run ended with `code` (the command line's: --selftest).
-extern "C" fn wb_exit(code : Int) -> Unit = "wb_exit"
+extern "C" fn gl_exit(code : Int) -> Unit = "gl_exit"
 
 ///|
 /// Text on the console (--selftest, --smoke).
 #borrow(text)
-extern "C" fn wb_print(text : Bytes) -> Unit = "wb_print"
+extern "C" fn gl_print(text : Bytes) -> Unit = "gl_print"
 
 ///|
 fn say(line : String) -> Unit {
-  wb_print(@utf8.encode(line + "\n"))
+  gl_print(@utf8.encode(line + "\n"))
 }
 
 ///|
-/// A line in the log (bob.log in the data folder). Never what was read or translated, never a key.
+/// A line in the log (glance.log in the data folder). Never what was read or translated, never a key.
 #borrow(line)
-extern "C" fn wb_log(line : Bytes) -> Unit = "wb_log"
+extern "C" fn gl_log(line : Bytes) -> Unit = "gl_log"
 
 ///|
 fn log(line : String) -> Unit {
-  wb_log(@utf8.encode(line))
+  gl_log(@utf8.encode(line))
 }
 
 ///|
-/// The folder of the settings, the cache and the log (%APPDATA%\WindowsBob), made.
-extern "C" fn wb_data_dir() -> Bytes = "wb_data_dir"
+/// The folder of the settings, the cache and the log (%APPDATA%\Glance), made.
+extern "C" fn gl_data_dir() -> Bytes = "gl_data_dir"
 
 ///|
 fn data_file(name : String) -> String {
-  text_of(wb_data_dir()) + "\\" + name
+  text_of(gl_data_dir()) + "\\" + name
 }
 
 ///|
 #borrow(path)
-extern "C" fn wb_read_file(path : Bytes) -> Bytes = "wb_read_file"
+extern "C" fn gl_read_file(path : Bytes) -> Bytes = "gl_read_file"
 
 ///|
 /// `data` written to `path` whole: 1 when it is there.
 #borrow(path, data)
-extern "C" fn wb_write_file(path : Bytes, data : Bytes) -> Int = "wb_write_file"
+extern "C" fn gl_write_file(path : Bytes, data : Bytes) -> Int = "gl_write_file"
 
 ///|
 #borrow(path)
-extern "C" fn wb_delete_file(path : Bytes) -> Int = "wb_delete_file"
+extern "C" fn gl_delete_file(path : Bytes) -> Int = "gl_delete_file"
 
 ///|
 /// An environment variable (the run's, else the person's own as set since): "" none.
 #borrow(name)
-extern "C" fn wb_env(name : Bytes) -> Bytes = "wb_env"
+extern "C" fn gl_env(name : Bytes) -> Bytes = "gl_env"
 
 ///|
 /// A file opened in Notepad.
 #borrow(path)
-extern "C" fn wb_edit_file(path : Bytes) -> Unit = "wb_edit_file"
+extern "C" fn gl_edit_file(path : Bytes) -> Unit = "gl_edit_file"
 
 ///|
 /// A folder or a link opened.
 #borrow(what)
-extern "C" fn wb_open(what : Bytes) -> Unit = "wb_open"
+extern "C" fn gl_open(what : Bytes) -> Unit = "gl_open"
 
 ///|
 /// The icon's menu: "key\twords\tflags" lines (c checked, g greyed, d bold), "-" a separator; each item's key is told
 /// back as it is chosen.
 #borrow(lines)
-extern "C" fn wb_set_menu(lines : Bytes) -> Unit = "wb_set_menu"
+extern "C" fn gl_set_menu(lines : Bytes) -> Unit = "gl_set_menu"
 
 ///|
 #borrow(text)
-extern "C" fn wb_tray_tip(text : Bytes) -> Unit = "wb_tray_tip"
+extern "C" fn gl_tray_tip(text : Bytes) -> Unit = "gl_tray_tip"
 
 ///|
 /// A note from the icon (the system's notification); clicked, it opens the settings.
 #borrow(title, text)
-extern "C" fn wb_tray_note(title : Bytes, text : Bytes) -> Unit = "wb_tray_note"
+extern "C" fn gl_tray_note(title : Bytes, text : Bytes) -> Unit = "gl_tray_note"
 
 ///|
 fn note(title : String, text : String) -> Unit {
-  wb_tray_note(cstr(title), cstr(text))
+  gl_tray_note(cstr(title), cstr(text))
 }
 
 ///|
-extern "C" fn wb_tray_on() -> Int = "wb_tray_on"
+extern "C" fn gl_tray_on() -> Int = "gl_tray_on"
 
 ///|
 /// The global shortcut set to `mods` (Alt 1, Ctrl 2, Shift 4, Win 8) with `vk` (0: none): 1 it is ours, 0 another
 /// program has it.
-extern "C" fn wb_hotkey(mods : Int, vk : Int) -> Int = "wb_hotkey"
+extern "C" fn gl_hotkey(mods : Int, vk : Int) -> Int = "gl_hotkey"
 
 ///|
 /// The next window opened (@ui.window_open_here) see-through where nothing is drawn.
-extern "C" fn wb_next_clear() -> Unit = "wb_next_clear"
+extern "C" fn gl_next_clear() -> Unit = "gl_next_clear"
 
 ///|
 /// Window `wid` (see-through) made the popup (no frame, not on the taskbar, over the others, never activated) and
 /// hidden, window 0 hidden for good: 1 done.
-extern "C" fn wb_popup_own(wid : Int) -> Int = "wb_popup_own"
+extern "C" fn gl_popup_own(wid : Int) -> Int = "gl_popup_own"
 
 ///|
-/// {"do":"built"} told back on "wb" (the popup's card made, as its window's first frame is drawn).
-extern "C" fn wb_post_built() -> Unit = "wb_post_built"
+/// {"do":"built"} told back on "gl" (the popup's card made, as its window's first frame is drawn).
+extern "C" fn gl_post_built() -> Unit = "gl_post_built"
 
 ///|
 /// The popup hidden (its going over).
-extern "C" fn wb_popup_hide() -> Unit = "wb_popup_hide"
+extern "C" fn gl_popup_hide() -> Unit = "gl_popup_hide"
 
 ///|
 /// The popup dragged: the press (where the pointer and the window are kept) and each move (the window following).
-extern "C" fn wb_drag_begin() -> Unit = "wb_drag_begin"
+extern "C" fn gl_drag_begin() -> Unit = "gl_drag_begin"
 
 ///|
-extern "C" fn wb_drag_move() -> Unit = "wb_drag_move"
+extern "C" fn gl_drag_move() -> Unit = "gl_drag_move"
 
 ///|
 /// The work area of the monitor nearest (x, y) (the screen's pixels): "left,top,right,bottom,dpi".
-extern "C" fn wb_monitor_at(x : Int, y : Int) -> Bytes = "wb_monitor_at"
+extern "C" fn gl_monitor_at(x : Int, y : Int) -> Bytes = "gl_monitor_at"
 
 ///|
 /// The popup's window at x, y, w by h (the screen's pixels), its card inset by l, t, r, b in it (the shadow's margin),
 /// shown without taking the keyboard: told back {"do":"shown"} as it is uncovered.
-extern "C" fn wb_popup_place(
+extern "C" fn gl_popup_place(
   x : Int,
   y : Int,
   w : Int,
@@ -158,65 +158,67 @@ extern "C" fn wb_popup_place(
   t : Int,
   r : Int,
   b : Int,
-) -> Unit = "wb_popup_place"
+) -> Unit = "gl_popup_place"
 
 ///|
 /// How the popup's window stands now: "visible V cloaked C rect x,y,w,h" (the log's).
-extern "C" fn wb_popup_state() -> Bytes = "wb_popup_state"
+extern "C" fn gl_popup_state() -> Bytes = "gl_popup_state"
 
 ///|
 /// The hooks that close the popup (Escape, a click outside it) on, as the shortcut puts them.
-extern "C" fn wb_session_begin() -> Unit = "wb_session_begin"
+extern "C" fn gl_session_begin() -> Unit = "gl_session_begin"
 
 ///|
 /// The clipboard's text ("" none).
-extern "C" fn wb_clipboard_text() -> Bytes = "wb_clipboard_text"
+extern "C" fn gl_clipboard_text() -> Bytes = "gl_clipboard_text"
 
 ///|
-/// Words to translate told back on "wb" as {"do":"text"} (a run started with --text): between frames, once the popup
+/// Words to translate told back on "gl" as {"do":"text"} (a run started with --text): between frames, once the popup
 /// is made.
 #borrow(text)
-extern "C" fn wb_post_text(text : Bytes) -> Unit = "wb_post_text"
+extern "C" fn gl_post_text(text : Bytes) -> Unit = "gl_post_text"
 
 ///|
-/// {"do":"ready"} told back on "wb": between the first frames, once mbui's window is there.
-extern "C" fn wb_post_ready() -> Unit = "wb_post_ready"
+/// {"do":"ready"} told back on "gl": between the first frames, once mbui's window is there.
+extern "C" fn gl_post_ready() -> Unit = "gl_post_ready"
 
 ///|
 /// The pointer on the screen: "x,y" (pixels).
-extern "C" fn wb_cursor() -> Bytes = "wb_cursor"
+extern "C" fn gl_cursor() -> Bytes = "gl_cursor"
 
 ///|
-/// An HTTPS request begun (`headers`: lines with CRLF between), its answer told on "wb" as {"do":"http","id":id,...}.
+/// An HTTPS request begun (`headers`: lines with CRLF between), its answer told on "gl" as {"do":"http","id":id,...};
+/// `stream` 1: an answer of 200 told in pieces as it comes ({"do":"http-chunk"}), the last with no body.
 #borrow(verb, url, headers, body)
-extern "C" fn wb_http(
+extern "C" fn gl_http(
   id : Int,
   verb : Bytes,
   url : Bytes,
   headers : Bytes,
   body : Bytes,
   timeout_ms : Int,
-) -> Unit = "wb_http"
+  stream : Int,
+) -> Unit = "gl_http"
 
 ///|
 /// The same, waited for: "status err ms\n" then the body.
 #borrow(verb, url, headers, body)
-extern "C" fn wb_http_now(
+extern "C" fn gl_http_now(
   verb : Bytes,
   url : Bytes,
   headers : Bytes,
   body : Bytes,
   timeout_ms : Int,
-) -> Bytes = "wb_http_now"
+) -> Bytes = "gl_http_now"
 
 ///|
-extern "C" fn wb_autostart() -> Int = "wb_autostart"
+extern "C" fn gl_autostart() -> Int = "gl_autostart"
 
 ///|
-extern "C" fn wb_set_autostart(on : Int) -> Int = "wb_set_autostart"
+extern "C" fn gl_set_autostart(on : Int) -> Int = "gl_set_autostart"
 
 ///|
-extern "C" fn wb_now_ms() -> Double = "wb_now_ms"
+extern "C" fn gl_now_ms() -> Double = "gl_now_ms"
 
 ///|
 /// A comma-separated line's numbers.

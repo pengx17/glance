@@ -1,9 +1,9 @@
 param(
-  [ValidateSet("chrome", "vscode", "terminal", "film")]
+  [ValidateSet("chrome", "vscode", "terminal", "film", "stream")]
   [string]$Phase = "chrome",
   [string]$Out = "$PWD\shots"
 )
-# Drives the installed Windows Bob on this desktop for one program: a window of that program opened with English words,
+# Drives the installed Glance on this desktop for one program: a window of that program opened with English words,
 # the words selected, the pointer put at their end, Ctrl+Alt+T pressed (only once that program's window is in front),
 # the popup photographed, Escape pressed, the window closed. Nothing is typed anywhere else: every key goes only after
 # the window in front is checked to be the one opened here.
@@ -74,20 +74,28 @@ function Log([string]$s) { "{0:HH:mm:ss.fff} {1}" -f (Get-Date), $s }
 # What the clipboard holds, as a fingerprint only (its formats and a hash of its text): never its words.
 function Clip-Print {
   $d = [System.Windows.Forms.Clipboard]::GetDataObject()
-  # (Bob's own mark on what it puts back, which keeps it out of the clipboard's history, left out)
+  # (Glance's own mark on what it puts back, which keeps it out of the clipboard's history, left out)
   $formats = if ($d) { ($d.GetFormats($false) | Where-Object { $_ -ne 'ExcludeClipboardContentFromMonitorProcessing' } | Sort-Object) -join ',' } else { '' }
   $t = [System.Windows.Forms.Clipboard]::GetText()
   $sha = [Security.Cryptography.SHA256]::Create()
   $h = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($t))).Replace('-', '').Substring(0, 16)
-  "formats [$formats] text-sha256 $h"
+  # (a picture's bytes too, where there is one: PNG and the bitmap)
+  $pics = foreach ($k in 'PNG', 'DeviceIndependentBitmap') {
+    $o = if ($d) { $d.GetData($k) } else { $null }
+    if ($o -is [IO.MemoryStream]) {
+      $b = $o.ToArray()
+      "$k $($b.Length) " + [BitConverter]::ToString($sha.ComputeHash($b)).Replace('-', '').Substring(0, 16)
+    }
+  }
+  "formats [$formats] text-sha256 $h $($pics -join ' ')"
 }
 
-function Bob-Popup([switch]$Say) {
-  $bob = Get-Process bob -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "*\Programs\WindowsBob\bob.exe" } | Select-Object -First 1
-  if (-not $bob) { if ($Say) { Log "bob is not running" }; return $null }
-  foreach ($h in [D]::Windows([uint32]$bob.Id)) {
+function Glance-Popup([switch]$Say) {
+  $glance = Get-Process glance -ErrorAction SilentlyContinue | Select-Object -First 1
+  if (-not $glance) { if ($Say) { Log "glance is not running" }; return $null }
+  foreach ($h in [D]::Windows([uint32]$glance.Id)) {
     $r = New-Object D+RECT; [void][D]::GetWindowRect($h, [ref]$r)
-    if ($Say) { Log ("bob window {0} {1} at {2},{3} {4}x{5} cloaked {6}" -f $h, [D]::Cls($h), $r.Left, $r.Top, ($r.Right - $r.Left), ($r.Bottom - $r.Top), [D]::Cloaked($h)) }
+    if ($Say) { Log ("glance window {0} {1} at {2},{3} {4}x{5} cloaked {6}" -f $h, [D]::Cls($h), $r.Left, $r.Top, ($r.Right - $r.Left), ($r.Bottom - $r.Top), [D]::Cloaked($h)) }
     if (($r.Right - $r.Left) -gt 50 -and [D]::Cloaked($h) -eq 0) { return @{ h = $h; r = $r } }
   }
   return $null
@@ -164,24 +172,25 @@ function Press-Hotkey([IntPtr]$h) {
   Log "pressed Ctrl+Alt+T in $([D]::Cls($h))"
 }
 
-$bobLog = Join-Path $env:APPDATA "WindowsBob\bob.log"
-$logAt = if (Test-Path $bobLog) { (Get-Item $bobLog).Length } else { 0 }
-$tmp = Join-Path $env:TEMP "windows-bob-drive"
+$appLog = Join-Path $env:APPDATA "Glance\glance.log"
+$logAt = if (Test-Path $appLog) { (Get-Item $appLog).Length } else { 0 }
+$tmp = Join-Path $env:TEMP "glance-drive"
 New-Item -ItemType Directory -Force $tmp | Out-Null
 $words = switch ($Phase) {
+  "stream" { "A model answers piece by piece, and the card grows as its words arrive instead of waiting for the end." }
   "film" { "Motion should explain, not decorate: the card rises a few points as it appears, and fades as it goes." }
   "chrome" { "Good tools stay out of the way. Select a sentence in any window, press the shortcut, and its translation shows up right beside your pointer, while the page you are reading keeps the keyboard and the selection." }
-  "vscode" { "The quick brown fox jumps over the lazy dog. Clipboard fallback: when UI Automation exposes no selection, Bob copies it and puts your clipboard back." }
-  default { "Terminals expose their selection through UI Automation, so Bob reads it without sending Ctrl+C." }
+  "vscode" { "The quick brown fox jumps over the lazy dog. Clipboard fallback: when UI Automation exposes no selection, Glance copies it and puts your clipboard back." }
+  default { "Terminals expose their selection through UI Automation, so Glance reads it without sending Ctrl+C." }
 }
 $started = @()
 $target = $null
 $termRects = $null
 try {
-  if ($Phase -eq "chrome" -or $Phase -eq "film") {
+  if ($Phase -eq "chrome" -or $Phase -eq "film" -or $Phase -eq "stream") {
     $html = Join-Path $tmp "page.html"
     @"
-<!doctype html><html><head><meta charset="utf-8"><title>Windows Bob test page</title>
+<!doctype html><html><head><meta charset="utf-8"><title>Glance test page</title>
 <style>body{font:18px/1.6 'Segoe UI',sans-serif;margin:64px 96px;color:#222;background:#fafaf9}h1{font-size:26px;margin:0 0 24px}p{max-width:760px}</style></head>
 <body><h1>Selected-text translation</h1><p id="p">$words</p><p style="color:#888">Second paragraph, not selected.</p>
 <script>window.addEventListener('load',()=>{document.body.focus();const r=document.createRange();r.selectNodeContents(document.getElementById('p'));const s=getSelection();s.removeAllRanges();s.addRange(r);});</script>
@@ -192,8 +201,8 @@ try {
     $p = Start-Process -FilePath $chrome -ArgumentList "--user-data-dir=`"$prof`"", "--no-first-run", "--no-default-browser-check", "--force-renderer-accessibility", "--window-position=260,140", "--window-size=2000,1180", "--new-window", "`"file:///$($html -replace '\\','/')`"" -PassThru
     $started += $p
     $target = Wait-Window {
-      Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" | Where-Object { $_.CommandLine -like "*windows-bob-drive*" -and $_.CommandLine -notlike "*--type=*" } |
-        ForEach-Object { [D]::Windows([uint32]$_.ProcessId) } | Where-Object { [D]::Title($_) -like "*Windows Bob test page*" } | Select-Object -First 1
+      Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" | Where-Object { $_.CommandLine -like "*glance-drive*" -and $_.CommandLine -notlike "*--type=*" } |
+        ForEach-Object { [D]::Windows([uint32]$_.ProcessId) } | Where-Object { [D]::Title($_) -like "*Glance test page*" } | Select-Object -First 1
     }
     Start-Sleep -Milliseconds 1500
   } elseif ($Phase -eq "vscode") {
@@ -204,7 +213,7 @@ try {
     $p = Start-Process -FilePath $code -ArgumentList "--user-data-dir", "`"$prof`"", "--extensions-dir", "`"$prof-ext`"", "--disable-workspace-trust", "--new-window", "`"$file`"" -PassThru
     $started += $p
     $target = Wait-Window {
-      Get-CimInstance Win32_Process -Filter "Name='Code.exe'" | Where-Object { $_.CommandLine -like "*windows-bob-drive*" } |
+      Get-CimInstance Win32_Process -Filter "Name='Code.exe'" | Where-Object { $_.CommandLine -like "*glance-drive*" } |
         ForEach-Object { [D]::Windows([uint32]$_.ProcessId) } | Where-Object { [D]::Title($_) -like "*notes.txt*" } | Select-Object -First 1
     } 40000
     Start-Sleep -Milliseconds 2500
@@ -212,10 +221,10 @@ try {
     $file = Join-Path $tmp "terminal.txt"
     $words | Set-Content -Encoding ASCII $file
     $before = @(Get-Process WindowsTerminal -ErrorAction SilentlyContinue | ForEach-Object { [D]::Windows([uint32]$_.Id) })
-    Start-Process -FilePath "wt.exe" -ArgumentList "-w", "new", "--title", "BobTerminalTest", "cmd", "/k", "type `"$file`""
+    Start-Process -FilePath "wt.exe" -ArgumentList "-w", "new", "--title", "GlanceTerminalTest", "cmd", "/k", "type `"$file`""
     $target = Wait-Window {
       Get-Process WindowsTerminal -ErrorAction SilentlyContinue | ForEach-Object { [D]::Windows([uint32]$_.Id) } |
-        Where-Object { $before -notcontains $_ -and [D]::Title($_) -like "*BobTerminalTest*" } | Select-Object -First 1
+        Where-Object { $before -notcontains $_ -and [D]::Title($_) -like "*GlanceTerminalTest*" } | Select-Object -First 1
     }
     Start-Sleep -Milliseconds 1500
   }
@@ -263,6 +272,13 @@ try {
   }
   Start-Sleep -Milliseconds 200
   $clipBefore = Clip-Print
+  if ($Phase -eq "stream") {
+    $cp = New-Object D+POINT; [void][D]::GetCursorPos([ref]$cp)
+    $fr = New-Object D+RECT; $fr.Left = $cp.X - 120; $fr.Top = $cp.Y - 20; $fr.Right = $cp.X + 760; $fr.Bottom = $cp.Y + 420
+    Film "stream" $fr 2600 { Press-Hotkey $target }
+    if ([D]::GetForegroundWindow() -eq $target) { [D]::Key(0x1B, $false); [D]::Key(0x1B, $true) }
+    return
+  }
   if ($Phase -eq "film") {
     # (where the card will come: below the pointer, as wide as its window can be; filmed from the press of the keys)
     $cp = New-Object D+POINT; [void][D]::GetCursorPos([ref]$cp)
@@ -273,9 +289,9 @@ try {
     return
   }
   Press-Hotkey $target
-  try { $pop = Wait-Window { Bob-Popup } 8000 } catch { Bob-Popup -Say; throw }
+  try { $pop = Wait-Window { Glance-Popup } 8000 } catch { Glance-Popup -Say; throw }
   Start-Sleep -Milliseconds 700
-  $pop = Bob-Popup
+  $pop = Glance-Popup
   $pr = $pop.r
   Log "popup at $($pr.Left),$($pr.Top) $($pr.Right - $pr.Left)x$($pr.Bottom - $pr.Top); front still: $([D]::Cls([D]::GetForegroundWindow()))"
   $vs = [System.Windows.Forms.SystemInformation]::VirtualScreen
@@ -297,10 +313,10 @@ try {
   if ($Phase -eq "chrome") {
     # dragged by its card (its first line of words, not its button): it follows the pointer, the program keeps the keyboard
     $k = 1.5
-    $sx = [int]($pr.Left + 26 * $k + 30); $sy = [int]($pr.Top + 20 * $k + 20)
+    $sx = [int]($pr.Left + 60); $sy = [int]($pr.Top + 30)
     [D]::Drag($sx, $sy, $sx + 300, $sy + 80)
     Start-Sleep -Milliseconds 300
-    $moved = Bob-Popup
+    $moved = Glance-Popup
     if ($moved) {
       Log ("after a drag of 300,80 the popup is at {0},{1} (from {2},{3}); front: {4}" -f $moved.r.Left, $moved.r.Top, $pr.Left, $pr.Top, [D]::Cls([D]::GetForegroundWindow()))
       Shot "$Phase-dragged.png" $full
@@ -310,7 +326,7 @@ try {
   if ([D]::GetForegroundWindow() -eq $target) {
     [D]::Key(0x1B, $false); [D]::Key(0x1B, $true)
     Start-Sleep -Milliseconds 500
-    Log "after Escape the popup is $(if (Bob-Popup) { 'still shown' } else { 'gone' }); front: $([D]::Cls([D]::GetForegroundWindow()))"
+    Log "after Escape the popup is $(if (Glance-Popup) { 'still shown' } else { 'gone' }); front: $([D]::Cls([D]::GetForegroundWindow()))"
   } else {
     [void][D]::PostMessage($pop.h, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
     Log "the test window is not in front: popup closed by WM_CLOSE"
@@ -318,7 +334,7 @@ try {
   if ($Phase -eq "chrome") {
     # a click outside it closes it too: the shortcut again, then a click on the page's empty part, in the test window
     Press-Hotkey $target
-    try { $pop = Wait-Window { Bob-Popup } 8000 } catch { Bob-Popup -Say; throw }
+    try { $pop = Wait-Window { Glance-Popup } 8000 } catch { Glance-Popup -Say; throw }
     Start-Sleep -Milliseconds 300
     $wr = New-Object D+RECT; [void][D]::GetWindowRect($target, [ref]$wr)
     $cx = [int]($wr.Right - 200); $cy = [int]($wr.Bottom - 150)
@@ -326,18 +342,18 @@ try {
     [void][D]::SetCursorPos($cx, $cy); Start-Sleep -Milliseconds 80
     [D]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [D]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
     Start-Sleep -Milliseconds 500
-    Log "after a click outside at $cx,$cy the popup is $(if (Bob-Popup) { 'still shown' } else { 'gone' }); front: $([D]::Cls([D]::GetForegroundWindow()))"
+    Log "after a click outside at $cx,$cy the popup is $(if (Glance-Popup) { 'still shown' } else { 'gone' }); front: $([D]::Cls([D]::GetForegroundWindow()))"
   }
 } finally {
   if ($target) { [void][D]::PostMessage($target, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) }
   Start-Sleep -Milliseconds 800
   if ($Phase -eq "chrome" -or $Phase -eq "vscode") {
-    Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "*windows-bob-drive*" -and ($_.Name -eq 'chrome.exe' -or $_.Name -eq 'Code.exe') } |
+    Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "*glance-drive*" -and ($_.Name -eq 'chrome.exe' -or $_.Name -eq 'Code.exe') } |
       ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
   }
-  if (Test-Path $bobLog) {
-    $fs = [IO.File]::Open($bobLog, 'Open', 'Read', 'ReadWrite'); $null = $fs.Seek($logAt, 'Begin')
-    "--- bob.log"
+  if (Test-Path $appLog) {
+    $fs = [IO.File]::Open($appLog, 'Open', 'Read', 'ReadWrite'); $null = $fs.Seek($logAt, 'Begin')
+    "--- glance.log"
     (New-Object IO.StreamReader($fs)).ReadToEnd()
     $fs.Close()
   }

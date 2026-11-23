@@ -1,6 +1,6 @@
 $ErrorActionPreference = 'Continue'
-$p = Get-Process bob -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "*\Programs\WindowsBob\bob.exe" } | Select-Object -First 1
-if (-not $p) { "bob not running"; exit 1 }
+$p = Get-Process glance -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "*\Programs\Glance\glance.exe" } | Select-Object -First 1
+if (-not $p) { "glance not running"; exit 1 }
 $c1 = $p.TotalProcessorTime.TotalMilliseconds
 Start-Sleep 10
 $p.Refresh()
@@ -12,5 +12,5 @@ try {
   $s = (Get-Counter "\GPU Process Memory(pid_$($p.Id)*)\Dedicated Usage" -ErrorAction Stop).CounterSamples | Measure-Object -Property CookedValue -Sum
   "gpu dedicated $([int]($s.Sum / 1MB)) MB"
 } catch { "gpu counter: $($_.Exception.Message)" }
-"autostart value present: $([bool](Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name WindowsBob -ErrorAction SilentlyContinue))"
-Get-ChildItem (Join-Path $env:APPDATA 'WindowsBob') | ForEach-Object { "$($_.Name) $($_.Length)" }
+"autostart value present: $([bool](Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name Glance -ErrorAction SilentlyContinue))"
+Get-ChildItem (Join-Path $env:APPDATA 'Glance') | ForEach-Object { "$($_.Name) $($_.Length)" }

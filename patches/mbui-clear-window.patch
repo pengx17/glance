@@ -1,4 +1,4 @@
-Windows Bob's change to mbui (still.fail's libs/mbui at stillfail.lock): a window beside the first may be made
+Glance's change to mbui (still.fail's libs/mbui at stillfail.lock): a window beside the first may be made
 see-through where nothing is drawn (mb_app_next_clear before @ui.window_open_here): a popup without the system's frame
 or a redirection bitmap, its ground cleared to nothing, so the app draws its own card with superellipse corners and
 its own shadow, as PinShot's toast does.

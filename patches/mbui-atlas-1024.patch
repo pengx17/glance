@@ -1,4 +1,4 @@
-Windows Bob's change to mbui (still.fail's libs/mbui at stillfail.lock): the glyph atlas on Windows 1024 pixels a
+Glance's change to mbui (still.fail's libs/mbui at stillfail.lock): the glyph atlas on Windows 1024 pixels a
 side, not 4096 (64 MB of video memory held for the whole run of a tray app, from its first word drawn; PinShot made
 the same change). Its size and the shader's divisor change together, or the words are drawn from the wrong place.
 
@@ -11,7 +11,7 @@ index 563ab7cbd..fb8fe8e10 100644
  #pragma comment(lib, "ole32.lib")
  
 -int mb_atlas_size = 4096;
-+// (Windows Bob: 1024, not 4096: a popup of a few lines fits, its shelves let go of the least drawn as it fills, and
++// (Glance: 1024, not 4096: a popup of a few lines fits, its shelves let go of the least drawn as it fills, and
 +// 4096 is 64 MB of the GPU held for the run from the first word drawn)
 +int mb_atlas_size = 1024;
  

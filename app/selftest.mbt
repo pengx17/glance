@@ -1,6 +1,6 @@
-// `bob.exe --selftest`: the parts that are pure, checked on the machine they run on (the shortcut's parsing, the
+// `glance.exe --selftest`: the parts that are pure, checked on the machine they run on (the shortcut's parsing, the
 // words cut and tidied, which language they go into, the services' requests and answers, the cache, the settings'
-// file, where the popup goes on a monitor and at its scale). `bob.exe --smoke [service] <words>`: one real request to a
+// file, where the popup goes on a monitor and at its scale). `glance.exe --smoke [service] <words>`: one real request to a
 // service, its answer as the popup would show it.
 
 ///|
@@ -151,6 +151,24 @@ fn selftest() -> Int {
   check("place cut to the work area", p5 == (84, 0, 380, 1040), got=show_rect(p5))
   let p6 = place_popup(3000, -900, 380.0, 200.0, 2560, -1080, 4480, 0, 120)
   check("place on a monitor above at 125%", p6 == (2980, -875, 475, 250), got=show_rect(p6))
+  let p7 = place_popup(100, 1000, 380.0, 120.0, 0, 0, 1920, 1040, 96, side=1)
+  check("place kept under the pointer as it grows", p7 == (84, 920, 380, 120), got=show_rect(p7))
+  let p8 = place_popup(100, 100, 380.0, 120.0, 0, 0, 1920, 1040, 96, side=2)
+  check("place kept above the pointer", p8 == (84, 0, 380, 120), got=show_rect(p8))
+  // an answer read as it comes
+  let ev = "data: {\"choices\":[{\"delta\":{\"content\":\"你好\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"，世界\"}}]}\n\ndata: [DONE]\n\n"
+  let all = @utf8.encode(ev)
+  // (cut inside 你's three bytes, and inside a line)
+  let cut_at = 41
+  let one = Bytes::makei(cut_at, fn(i) { all[i] })
+  let two = Bytes::makei(all.length() - cut_at, fn(i) { all[cut_at + i] })
+  let sse = Sse::new()
+  let a1 = sse.feed(one)
+  let a2 = sse.feed(two)
+  check("sse pieces cut mid-character", a1 + a2 == "你好，世界" && sse.done, got="\{a1}|\{a2}|\{sse.done}")
+  let sse2 = Sse::new()
+  check("sse ignores other lines", sse2.feed(@utf8.encode(": keep-alive\n\nevent: x\ndata: {\"choices\":[]}\n")) == "")
+  check("llm stream body", llm_request(d.openai, "k", "x", "zh-CN", stream=true).body.contains("\"stream\":true"))
   say("\{passed.val} passed, \{failed.val} failed")
   if failed.val == 0 {
     0
@@ -172,7 +190,7 @@ fn smoke(args : Array[String]) -> Int {
   } else if args.length() > 1 {
     (c.provider, args[1])
   } else {
-    (c.provider, "Hello, world! This is Windows Bob.")
+    (c.provider, "Hello, world! This is Glance.")
   }
   let text = clean_text(words)
   let target = choose_target(c, text)
@@ -182,7 +200,7 @@ fn smoke(args : Array[String]) -> Int {
       1
     }
     Ok(r) => {
-      let got = text_of(wb_http_now(cstr(r.verb), cstr(r.url), cstr(r.headers), @utf8.encode(r.body), r.timeout))
+      let got = text_of(gl_http_now(cstr(r.verb), cstr(r.url), cstr(r.headers), @utf8.encode(r.body), r.timeout))
       let hs = StringBuilder()
       let bs = StringBuilder()
       let mut in_body = false

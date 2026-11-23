@@ -1,6 +1,6 @@
 // HTTPS for the translation services (WinHTTP: the system's TLS and its proxy settings), each request on a thread of its
 // own, its answer told the app: {"do":"http","id":N,"status":S,"err":"…","ms":T} with the body beside (status 0 and err
-// where no answer came: "timeout", "dns", "connect", "tls", "net-<code>"). wb_http_now does the same and waits for it
+// where no answer came: "timeout", "dns", "connect", "tls", "net-<code>"). gl_http_now does the same and waits for it
 // (the command line's --smoke). Nothing of a request (its headers carry a key where a service takes one) is written
 // anywhere.
 #define WIN32_LEAN_AND_MEAN
@@ -14,9 +14,9 @@
 
 #pragma comment(lib, "winhttp.lib")
 
-void wb_tell(const char *json, const uint8_t *bytes, size_t n);
-wchar_t *wb_wide_n(const char *utf8, int n);
-double wb_now_ms(void);
+void gl_tell(const char *json, const uint8_t *bytes, size_t n);
+wchar_t *gl_wide_n(const char *utf8, int n);
+double gl_now_ms(void);
 
 #ifndef WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY
 #define WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY 4
@@ -31,6 +31,7 @@ double wb_now_ms(void);
 typedef struct {
   int id;
   int timeout;
+  int stream;  // an answer of 200 told as it comes, {"do":"http-chunk"} a piece (server-sent events), not kept
   char *method, *url, *headers;
   uint8_t *body;
   size_t body_n;
@@ -73,10 +74,10 @@ static void set_err(Req *r, DWORD e) {
 }
 
 static void run(Req *r) {
-  double t0 = wb_now_ms();
+  double t0 = gl_now_ms();
   HINTERNET s = NULL, c = NULL, q = NULL;
-  wchar_t *url = wb_wide_n(r->url, -1), *method = wb_wide_n(r->method, -1);
-  wchar_t *headers = r->headers && r->headers[0] ? wb_wide_n(r->headers, -1) : NULL;
+  wchar_t *url = gl_wide_n(r->url, -1), *method = gl_wide_n(r->method, -1);
+  wchar_t *headers = r->headers && r->headers[0] ? gl_wide_n(r->headers, -1) : NULL;
   r->status = 0;
   if (!url || !method) {
     snprintf(r->err, sizeof r->err, "memory");
@@ -97,10 +98,10 @@ static void run(Req *r) {
   memcpy(host, u.lpszHostName, u.dwHostNameLength * sizeof(wchar_t));
   host[u.dwHostNameLength] = 0;
   const wchar_t *path = u.lpszUrlPath && u.dwUrlPathLength ? u.lpszUrlPath : L"/";
-  s = WinHttpOpen(L"Mozilla/5.0 (Windows NT 10.0; Win64; x64) WindowsBob/0.1", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+  s = WinHttpOpen(L"Mozilla/5.0 (Windows NT 10.0; Win64; x64) Glance/0.1", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                   WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
   if (!s)
-    s = WinHttpOpen(L"Mozilla/5.0 (Windows NT 10.0; Win64; x64) WindowsBob/0.1", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+    s = WinHttpOpen(L"Mozilla/5.0 (Windows NT 10.0; Win64; x64) Glance/0.1", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
                     WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
   if (!s) {
     set_err(r, GetLastError());
@@ -159,6 +160,13 @@ static void run(Req *r) {
       goto done;
     }
     if (!read) break;
+    if (r->stream && code == 200) {
+      // (told as it comes, then let go of: the next piece read where this one was)
+      char json[96];
+      snprintf(json, sizeof json, "{\"do\":\"http-chunk\",\"id\":%d}", r->id);
+      gl_tell(json, r->got, read);
+      continue;
+    }
     r->got_n += read;
   }
   r->status = (int)code;
@@ -169,15 +177,16 @@ done:
   free(url);
   free(method);
   free(headers);
-  r->ms = wb_now_ms() - t0;
+  r->ms = gl_now_ms() - t0;
 }
 
 static Req *req_of(int32_t id, moonbit_bytes_t method, moonbit_bytes_t url, moonbit_bytes_t headers, moonbit_bytes_t body,
-                   int32_t timeout_ms) {
+                   int32_t timeout_ms, int32_t stream) {
   Req *r = (Req *)calloc(1, sizeof(Req));
   if (!r) return NULL;
   r->id = id;
   r->timeout = timeout_ms;
+  r->stream = stream;
   r->method = dup_bytes(method, NULL);
   r->url = dup_bytes(url, NULL);
   r->headers = dup_bytes(headers, NULL);
@@ -189,7 +198,7 @@ static void told(Req *r) {
   char json[160];
   snprintf(json, sizeof json, "{\"do\":\"http\",\"id\":%d,\"status\":%d,\"err\":\"%s\",\"ms\":%d}", r->id, r->status,
            r->err, (int)r->ms);
-  wb_tell(json, r->got, r->status ? r->got_n : 0);
+  gl_tell(json, r->got, r->status ? r->got_n : 0);
 }
 
 static DWORD WINAPI http_main(void *arg) {
@@ -200,10 +209,11 @@ static DWORD WINAPI http_main(void *arg) {
   return 0;
 }
 
-// A request begun (`headers`: "Name: value" lines, CRLF between): its answer told on "wb" as said above.
-void wb_http(int32_t id, moonbit_bytes_t method, moonbit_bytes_t url, moonbit_bytes_t headers, moonbit_bytes_t body,
-             int32_t timeout_ms) {
-  Req *r = req_of(id, method, url, headers, body, timeout_ms);
+// A request begun (`headers`: "Name: value" lines, CRLF between): its answer told on "gl" as said above; `stream`: an
+// answer of 200 told in pieces as it comes ({"do":"http-chunk"}), then {"do":"http"} with no body.
+void gl_http(int32_t id, moonbit_bytes_t method, moonbit_bytes_t url, moonbit_bytes_t headers, moonbit_bytes_t body,
+             int32_t timeout_ms, int32_t stream) {
+  Req *r = req_of(id, method, url, headers, body, timeout_ms, stream);
   if (!r) return;
   HANDLE t = CreateThread(NULL, 0, http_main, r, 0, NULL);
   if (!t) {
@@ -216,9 +226,9 @@ void wb_http(int32_t id, moonbit_bytes_t method, moonbit_bytes_t url, moonbit_by
 }
 
 // The same, waited for: "status err ms\n" then the body.
-moonbit_bytes_t wb_http_now(moonbit_bytes_t method, moonbit_bytes_t url, moonbit_bytes_t headers, moonbit_bytes_t body,
+moonbit_bytes_t gl_http_now(moonbit_bytes_t method, moonbit_bytes_t url, moonbit_bytes_t headers, moonbit_bytes_t body,
                             int32_t timeout_ms) {
-  Req *r = req_of(0, method, url, headers, body, timeout_ms);
+  Req *r = req_of(0, method, url, headers, body, timeout_ms, 0);
   if (!r) return moonbit_make_bytes(0, 0);
   run(r);
   char head[96];

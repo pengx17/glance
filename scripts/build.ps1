@@ -4,7 +4,7 @@ param(
     [switch]$Loose
 )
 
-# Builds Windows Bob into out\<Configuration>\bob.exe. Needs Visual Studio 2022 with C++ (MSVC), Git for Windows
+# Builds Glance into out\<Configuration>\glance.exe. Needs Visual Studio 2022 with C++ (MSVC), Git for Windows
 # (Git Bash) and MoonBit (moon) on PATH, as PinShot's build does.
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot

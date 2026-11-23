@@ -17,6 +17,8 @@ struct Request {
   headers : String
   body : String
   timeout : Int
+  /// The answer read as it comes (server-sent events: the models'), not whole at its end.
+  stream : Bool
 }
 
 ///|
@@ -62,7 +64,7 @@ fn api_key(l : Llm) -> String {
   if l.key_env == "" {
     return ""
   }
-  text_of(wb_env(cstr(l.key_env))).trim(chars=" \t\r\n").to_owned()
+  text_of(gl_env(cstr(l.key_env))).trim(chars=" \t\r\n").to_owned()
 }
 
 // ---- languages ----
@@ -95,7 +97,7 @@ fn han_share(s : String) -> Double {
 
 ///|
 /// What `text` is translated into: the settings' target, or, where the words are in it already (Chinese words with
-/// a Chinese target), the other one (`target_when_same`, English by default), as Bob does.
+/// a Chinese target), the other one (`target_when_same`, English by default).
 fn choose_target(c : Config, text : String) -> String {
   if c.target.to_lower().has_prefix("zh") && han_share(text) >= 0.5 {
     c.target_alt
@@ -238,6 +240,7 @@ fn google_request(text : String, target : String) -> Request {
     headers: "Content-Type: application/x-www-form-urlencoded;charset=UTF-8",
     body: "q=" + url_encode(text),
     timeout: 8000,
+    stream: false,
   }
 }
 
@@ -259,6 +262,7 @@ fn mymemory_request(text : String, target : String) -> Request? {
     headers: "",
     body: "",
     timeout: 8000,
+    stream: false,
   })
 }
 
@@ -275,8 +279,8 @@ fn llm_prompt(target : String) -> String {
 }
 
 ///|
-fn llm_request(l : Llm, key : String, text : String, target : String) -> Request {
-  let body = "{\"model\":\{jq(l.model)},\"stream\":false,\"messages\":[" +
+fn llm_request(l : Llm, key : String, text : String, target : String, stream? : Bool = false) -> Request {
+  let body = "{\"model\":\{jq(l.model)},\"stream\":\{if stream { "true" } else { "false" }},\"messages\":[" +
     "{\"role\":\"system\",\"content\":\{jq(llm_prompt(target))}}," +
     "{\"role\":\"user\",\"content\":\{jq(text)}}]}"
   {
@@ -285,12 +289,19 @@ fn llm_request(l : Llm, key : String, text : String, target : String) -> Request
     headers: "Content-Type: application/json\r\nAuthorization: Bearer " + key,
     body,
     timeout: 30000,
+    stream,
   }
 }
 
 ///|
 /// The request for service `p`, or why there is none (no key).
-fn request_for(c : Config, p : String, text : String, target : String) -> Result[Request, String] {
+fn request_for(
+  c : Config,
+  p : String,
+  text : String,
+  target : String,
+  stream? : Bool = false,
+) -> Result[Request, String] {
   if is_llm(p) {
     let l = llm_of(c, p)
     let key = api_key(l)
@@ -299,7 +310,7 @@ fn request_for(c : Config, p : String, text : String, target : String) -> Result
         "没有 \{provider_name(p)} 的 API key：设置环境变量 \{l.key_env}，或在配置文件 \{p}.api_key 里填写。",
       )
     }
-    Ok(llm_request(l, key, text, target))
+    Ok(llm_request(l, key, text, target, stream~))
   } else if p == "mymemory" {
     match mymemory_request(text, target) {
       Some(r) => Ok(r)
@@ -434,4 +445,99 @@ fn read_answer(p : String, status : Int, err : String, body : String) -> Answer 
 /// Whether a failure of service `p` is one the fallback is asked after (no answer, or a limit): not a key's.
 fn falls_back(c : Config, p : String, status : Int) -> Bool {
   p == "google" && c.fallback == "mymemory" && (status == 0 || status == 429 || status >= 500)
+}
+
+// ---- an answer read as it comes ----
+
+///|
+/// A stream of server-sent events (the chat completions' with "stream": true) read piece by piece: what is read kept as
+/// bytes till its line ends (a line is whole UTF-8 only then), each `data:` line's choices[0].delta.content taken.
+struct Sse {
+  pending : Array[Byte]
+  mut done : Bool
+  /// The lines read, in case the service answered whole after all (not as events): read as a whole answer then.
+  lines : StringBuilder
+}
+
+///|
+fn Sse::new() -> Sse {
+  { pending: [], done: false, lines: StringBuilder() }
+}
+
+///|
+/// The words the lines `chunk` completes add.
+fn Sse::feed(self : Sse, chunk : Bytes) -> String {
+  for i in 0..<chunk.length() {
+    self.pending.push(chunk[i])
+  }
+  let mut last = -1
+  for i in 0..<self.pending.length() {
+    if self.pending[i].to_int() == 10 {
+      last = i
+    }
+  }
+  if last < 0 {
+    return ""
+  }
+  let head : Array[Byte] = []
+  for i in 0..<(last + 1) {
+    head.push(self.pending[i])
+  }
+  let rest : Array[Byte] = []
+  for i in (last + 1)..<self.pending.length() {
+    rest.push(self.pending[i])
+  }
+  self.pending.clear()
+  for b in rest {
+    self.pending.push(b)
+  }
+  let text = @utf8.decode_lossy(Bytes::from_array(head)[:])
+  self.lines.write_string(text)
+  let out = StringBuilder()
+  for part in text.split("\n") {
+    let line = part.trim(chars=" \r").to_owned()
+    if !line.has_prefix("data:") {
+      continue
+    }
+    let data = drop_chars(line, 5).trim(chars=" ").to_owned()
+    if data == "[DONE]" {
+      self.done = true
+      continue
+    }
+    match json_of(data) {
+      Some(Object(o)) =>
+        match o.get("choices") {
+          Some(Array(cs)) if cs.length() > 0 =>
+            match cs[0] {
+              Object(c) =>
+                match c.get("delta") {
+                  Some(Object(d)) =>
+                    match d.get("content") {
+                      Some(String(t)) => out.write_string(t)
+                      _ => ()
+                    }
+                  _ => ()
+                }
+              _ => ()
+            }
+          _ => ()
+        }
+      _ => ()
+    }
+  }
+  out.to_string()
+}
+
+///|
+/// `s` without its first `n` characters.
+fn drop_chars(s : String, n : Int) -> String {
+  let sb = StringBuilder()
+  let mut i = 0
+  for c in s {
+    if i >= n {
+      sb.write_char(c)
+    }
+    i = i + 1
+  }
+  sb.to_string()
 }

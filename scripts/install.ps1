@@ -3,49 +3,49 @@ param(
   [string]$Configuration = "Release",
   [switch]$NoStart
 )
-# Installs the build (out\<Configuration>\bob.exe) for this person: %LOCALAPPDATA%\Programs\WindowsBob\bob.exe and a
+# Installs the build (out\<Configuration>\glance.exe) for this person: %LOCALAPPDATA%\Programs\Glance\glance.exe and a
 # Start menu shortcut to it (what Windows search and launchers find). The one running there is asked to quit first,
 # then the new one started. Both go through the Task Scheduler on the person's own desktop (PinShot's install.ps1 does
 # the same): a script run by an agent or a service may sit on a desktop of its own, where a program started directly
 # would run unseen (no icon) and `--quit` would find no window to tell.
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
-$src = Join-Path $root "out\$Configuration\bob.exe"
+$src = Join-Path $root "out\$Configuration\glance.exe"
 if (-not (Test-Path $src)) { throw "not built: $src (scripts\build.ps1 -Configuration $Configuration)" }
-$dir = Join-Path $env:LOCALAPPDATA "Programs\WindowsBob"
-$exe = Join-Path $dir "bob.exe"
+$dir = Join-Path $env:LOCALAPPDATA "Programs\Glance"
+$exe = Join-Path $dir "glance.exe"
 New-Item -ItemType Directory -Force $dir | Out-Null
 
 function On-Desktop([string]$what) {
   $ErrorActionPreference = "Continue"
-  schtasks /create /tn WindowsBobInstall /tr $what /sc once /st 00:00 /it /f 2>$null | Out-Null
-  schtasks /run /tn WindowsBobInstall | Out-Null
+  schtasks /create /tn GlanceInstall /tr $what /sc once /st 00:00 /it /f 2>$null | Out-Null
+  schtasks /run /tn GlanceInstall | Out-Null
   Start-Sleep -Milliseconds 800
-  schtasks /delete /tn WindowsBobInstall /f | Out-Null
+  schtasks /delete /tn GlanceInstall /f | Out-Null
 }
 
-$running = @(Get-CimInstance Win32_Process -Filter "Name='bob.exe'" | Where-Object { $_.ExecutablePath -eq $exe })
+$running = @(Get-CimInstance Win32_Process -Filter "Name='glance.exe'" | Where-Object { $_.ExecutablePath -eq $exe })
 if ($running) {
   On-Desktop "`"$exe`" --quit"
   foreach ($p in $running) {
     $proc = Get-Process -Id $p.ProcessId -ErrorAction SilentlyContinue
-    if ($proc -and -not $proc.WaitForExit(5000)) { throw "Windows Bob ($($p.ProcessId)) did not quit" }
+    if ($proc -and -not $proc.WaitForExit(5000)) { throw "Glance ($($p.ProcessId)) did not quit" }
   }
 }
 Copy-Item -Force $src $exe
 
-$lnk = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Windows Bob.lnk"
+$lnk = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Glance.lnk"
 $s = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
 $s.TargetPath = $exe
 $s.WorkingDirectory = $dir
 $s.IconLocation = "$exe,0"
-$s.Description = "Windows Bob: translate the selected text (Ctrl+Alt+T)"
+$s.Description = "Glance: translate the selected text (Ctrl+Alt+T)"
 $s.Save()
 Write-Host "installed: $exe ($((Get-Item $exe).Length) bytes)"
 Write-Host "shortcut:  $lnk"
 
 if (-not $NoStart) {
-  $log = Join-Path $env:APPDATA "WindowsBob\bob.log"
+  $log = Join-Path $env:APPDATA "Glance\glance.log"
   $before = if (Test-Path $log) { (Get-Item $log).Length } else { 0 }
   On-Desktop "`"$exe`""
   Start-Sleep 3

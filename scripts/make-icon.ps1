@@ -1,4 +1,4 @@
-# assets\bob.ico drawn here (no image editor, no assets of anyone else's): a dark rounded square with a white U+8BD1 (yi, "translate"), each
+# assets\glance.ico drawn here (no image editor, no assets of anyone else's): a dark rounded square with a white U+8BD1 (yi, "translate"), each
 # size drawn at that size (16 to 256 pixels, PNGs inside the ICO) so the notification area's 16-24 px stay crisp.
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path "$PSScriptRoot\..").Path
@@ -58,6 +58,6 @@ for ($i = 0; $i -lt $sizes.Count; $i++) {
   $offset += $pngs[$i].Length
 }
 foreach ($p in $pngs) { $w.Write($p) }
-[IO.File]::WriteAllBytes("$repo\assets\bob.ico", $out.ToArray())
+[IO.File]::WriteAllBytes("$repo\assets\glance.ico", $out.ToArray())
 [IO.File]::WriteAllBytes("$repo\assets\icon-256.png", $pngs[-1])
-"assets\bob.ico: $($sizes -join ', ')"
+"assets\glance.ico: $($sizes -join ', ')"

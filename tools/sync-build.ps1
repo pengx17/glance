@@ -1,7 +1,7 @@
 param(
   [string]$Configuration = "Release",
   [switch]$Loose,
-  [string]$Dest = "C:\Users\pengx\Documents\GitHub\windows-bob"
+  [string]$Dest = "C:\Users\pengx\Documents\GitHub\glance"
 )
 # Development helper: the working copy this runs in (a synced mirror whose path is too long for moon's C output, past
 # MAX_PATH) copied into the checkout at $Dest, built there, its build log copied back here (out\).
@@ -35,5 +35,5 @@ Get-CimInstance Win32_Process -Filter "Name='vctip.exe'" | Where-Object { $_.Cre
   ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 New-Item -ItemType Directory -Force "$src\out" | Out-Null
 Copy-Item -Force "$Dest\out\build-$Configuration.log" "$src\out\" -ErrorAction SilentlyContinue
-if ($code -eq 0) { Get-Item "$Dest\out\$Configuration\bob.exe" | ForEach-Object { "exe: $($_.FullName) $($_.Length) bytes" } }
+if ($code -eq 0) { Get-Item "$Dest\out\$Configuration\glance.exe" | ForEach-Object { "exe: $($_.FullName) $($_.Length) bytes" } }
 exit $code

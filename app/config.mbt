@@ -1,4 +1,4 @@
-// The settings: %APPDATA%\WindowsBob\config.json, plain JSON the person edits (the icon's 编辑配置文件) and Bob reads
+// The settings: %APPDATA%\Glance\config.json, plain JSON the person edits (the icon's 编辑配置文件) and Glance reads
 // as it starts and as the icon's 重新加载配置 is chosen. A file that is not there is written with the defaults; a
 // setting that is not there, or not of its kind, is its default.
 
@@ -138,7 +138,7 @@ fn config_path() -> String {
 /// defaults then in use).
 fn load_config() -> String {
   let path = config_path()
-  let raw = text_of(wb_read_file(cstr(path)))
+  let raw = text_of(gl_read_file(cstr(path)))
   if raw.trim(chars=" \t\r\n").to_owned() == "" {
     config.val = default_config()
     save_config()
@@ -158,7 +158,7 @@ fn load_config() -> String {
 
 ///|
 fn save_config() -> Unit {
-  if wb_write_file(cstr(config_path()), @utf8.encode(config_text(config.val))) != 1 {
+  if gl_write_file(cstr(config_path()), @utf8.encode(config_text(config.val))) != 1 {
     log("config: not written")
   }
 }

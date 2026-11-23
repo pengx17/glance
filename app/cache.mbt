@@ -1,4 +1,4 @@
-// Translations kept on this computer (%APPDATA%\WindowsBob\cache.json, the settings' `cache`): the same words asked
+// Translations kept on this computer (%APPDATA%\Glance\cache.json, the settings' `cache`): the same words asked
 // again of the same service, model, endpoint and language are shown at once, not sent again. At most `most` are kept,
 // the least recently used let go first. The icon's 清空翻译缓存 deletes them all. They hold the words read and their
 // translations, in that file alone (README).
@@ -120,12 +120,12 @@ fn cache_load() -> Unit {
   if !config.val.cache {
     return
   }
-  cache.read(text_of(wb_read_file(cstr(cache_path()))))
+  cache.read(text_of(gl_read_file(cstr(cache_path()))))
 }
 
 ///|
 fn cache_save() -> Unit {
-  if wb_write_file(cstr(cache_path()), @utf8.encode(cache.to_text())) != 1 {
+  if gl_write_file(cstr(cache_path()), @utf8.encode(cache.to_text())) != 1 {
     log("cache: not written")
   }
 }
@@ -133,5 +133,5 @@ fn cache_save() -> Unit {
 ///|
 fn cache_clear() -> Unit {
   cache.clear()
-  wb_delete_file(cstr(cache_path())) |> ignore
+  gl_delete_file(cstr(cache_path())) |> ignore
 }

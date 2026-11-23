@@ -27,9 +27,9 @@
 #pragma comment(lib, "advapi32.lib")
 
 extern "C" {
-void wb_tell(const char *json, const uint8_t *bytes, size_t n);
-char *wb_utf8_n(const wchar_t *w, int n, int *len);
-double wb_now_ms(void);
+void gl_tell(const char *json, const uint8_t *bytes, size_t n);
+char *gl_utf8_n(const wchar_t *w, int n, int *len);
+double gl_now_ms(void);
 }
 
 // (at most this many UTF-16 units read: the app cuts what it translates far shorter, and says so)
@@ -208,20 +208,34 @@ static void saved_free(Saved *s, int n) {
     if (s[i].h) GlobalFree(s[i].h);
 }
 
-// What the clipboard holds now, copied: how many formats (-1: it could not be read, or holds too much to keep).
+// (the most kept to give back: a 4K screenshot is ~33 MB a bitmap)
+#define SAVED_BYTES_MOST (256u * 1024u * 1024u)
+
+// What the clipboard holds now, copied: how many formats; -1 it could not be opened, -2 it holds too much to keep.
+// Of the formats the system makes from one another (CF_DIB and CF_DIBV5; CF_UNICODETEXT, CF_TEXT and CF_OEMTEXT) only
+// the first listed, the one the program put, is kept: the others are made from it again as it is put back.
 static int clip_save(HWND h, Saved *out) {
   if (!open_clip(h)) return -1;
   int n = 0;
   SIZE_T total = 0;
   int ok = 1;
+  int had_dib = 0, had_text = 0;
   for (UINT f = EnumClipboardFormats(0); f && n < SAVED_MOST; f = EnumClipboardFormats(f)) {
     if (not_memory(f)) continue;
+    if (f == CF_DIB || f == CF_DIBV5) {
+      if (had_dib) continue;
+      had_dib = 1;
+    }
+    if (f == CF_UNICODETEXT || f == CF_TEXT || f == CF_OEMTEXT) {
+      if (had_text) continue;
+      had_text = 1;
+    }
     HANDLE d = GetClipboardData(f);
     if (!d) continue;
     SIZE_T sz = GlobalSize(d);
     if (!sz) continue;
     total += sz;
-    if (total > 64 * 1024 * 1024) {
+    if (total > SAVED_BYTES_MOST) {
       ok = 0;
       break;
     }
@@ -243,7 +257,7 @@ static int clip_save(HWND h, Saved *out) {
   CloseClipboard();
   if (!ok) {
     saved_free(out, n);
-    return -1;
+    return -2;
   }
   return n;
 }
@@ -293,7 +307,7 @@ static int clip_read(HWND fg, WBuf *out, const char **why) {
   int n = clip_save(own, saved);
   if (n < 0) {
     if (own) DestroyWindow(own);
-    *why = "clipboard-busy";
+    *why = n == -2 ? "clipboard-too-big" : "clipboard-busy";
     return -1;
   }
   DWORD seq0 = GetClipboardSequenceNumber();
@@ -406,7 +420,7 @@ static volatile LONG grab_busy;
 static DWORD WINAPI grab_main(void *arg) {
   Grab g = *(Grab *)arg;
   free(arg);
-  double t0 = wb_now_ms();
+  double t0 = gl_now_ms();
   CoInitializeEx(NULL, COINIT_MULTITHREADED);
   wchar_t cls[128] = {0}, exe[MAX_PATH] = {0};
   DWORD pid = 0;
@@ -441,14 +455,14 @@ static DWORD WINAPI grab_main(void *arg) {
   if (!strcmp(how, "none") && pid && elevated(pid)) why = "elevated";
   CoUninitialize();
   int len = 0;
-  char *u8 = text.n && strcmp(how, "password") ? wb_utf8_n(text.p, (int)text.n, &len) : NULL;
+  char *u8 = text.n && strcmp(how, "password") ? gl_utf8_n(text.p, (int)text.n, &len) : NULL;
   char app[200], cl[200], json[640];
   json_put(app, sizeof app, base);
   json_put(cl, sizeof cl, cls);
   snprintf(json, sizeof json,
            "{\"do\":\"grabbed\",\"id\":%d,\"how\":\"%s\",\"why\":\"%s\",\"x\":%d,\"y\":%d,\"ms\":%d,\"uia\":%d,\"app\":\"%s\",\"cls\":\"%s\"}",
-           g.id, how, why, g.x, g.y, (int)(wb_now_ms() - t0), u, app, cl);
-  wb_tell(json, (const uint8_t *)u8, u8 ? (size_t)len : 0);
+           g.id, how, why, g.x, g.y, (int)(gl_now_ms() - t0), u, app, cl);
+  gl_tell(json, (const uint8_t *)u8, u8 ? (size_t)len : 0);
   free(u8);
   free(text.p);
   InterlockedExchange(&grab_busy, 0);
@@ -456,7 +470,7 @@ static DWORD WINAPI grab_main(void *arg) {
 }
 
 // The reading begun for shortcut press `id` (the pointer at x, y then): 0 where one is under way already.
-extern "C" int wb_grab_begin(int id, int x, int y) {
+extern "C" int gl_grab_begin(int id, int x, int y) {
   if (InterlockedCompareExchange(&grab_busy, 1, 0) != 0) return 0;
   Grab *g = (Grab *)malloc(sizeof(Grab));
   if (!g) {

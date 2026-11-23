@@ -1,6 +1,6 @@
-# Windows Bob
+# Glance
 
-Windows 上的划词翻译：在任意程序里选中文字，按 **Ctrl+Alt+T**，光标旁弹出一张暗色小卡片，直接给出译文。没有主窗口、不占任务栏，常驻在通知区域（托盘）。
+Windows 上的划词翻译：在任意程序里选中文字，按 **Ctrl+Alt+T**，光标旁立刻弹出一张毛玻璃小卡片，译文流式写进去。没有主窗口、不占任务栏，常驻在通知区域（托盘）。
 
 ![在 Chrome 里选中英文，按 Ctrl+Alt+T](docs/popup.png)
 
@@ -18,10 +18,10 @@ Windows 上的划词翻译：在任意程序里选中文字，按 **Ctrl+Alt+T**
 
 - 英文等外文默认译成简体中文；选中的是中文时译成英文（`target_when_same`）。
 - 弹出卡片不会抢走焦点：原程序的光标、选区和输入法都保持不变。
-- 卡片是自己画的超圆角（superellipse）卡片，带细边和柔和阴影；弹出时一边变不透明一边上浮几个点（170 ms），关闭时淡出（110 ms）。
+- 卡片背后是系统的 Acrylic 毛玻璃（DWM 实时模糊，叠在任何内容上都是玻璃），系统圆角、系统阴影；里面的内容弹出时淡入并上浮几个点，关闭时淡出。
 - 只用快捷键唤出，不做「选中即弹出」。
 - 卡片贴着光标出现，自动避开屏幕边缘（下面放不下就放到光标上方），多显示器和不同缩放比例下按光标所在显示器的 DPI 计算大小。
-- 不显示进度条：译文到了才弹出。网络出错时卡片里直接写原因。
+- 按下快捷键卡片立刻弹出（不等取词、不等网络），先放一个闪动的光标；原文读到就显示，译文边到边写（DeepSeek / OpenAI 走流式接口，Google 一次返回）。没有进度条；网络出错时卡片里直接写原因。
 - 原文超过 `max_chars`（默认 3000 字）只翻译前面这部分，卡片里会写「原文共 N 字，只翻译了前 3000 字」。
 
 ### 取词方式
@@ -33,28 +33,28 @@ Windows 上的划词翻译：在任意程序里选中文字，按 **Ctrl+Alt+T**
 
 ## 安装与卸载
 
-构建见下文。装到当前用户（`%LOCALAPPDATA%\Programs\WindowsBob\bob.exe`，并建开始菜单快捷方式）：
+构建见下文。装到当前用户（`%LOCALAPPDATA%\Programs\Glance\glance.exe`，并建开始菜单快捷方式）：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 ```
 
-便携版：`packaging\pack-portable.ps1` 生成 `out\dist\WindowsBob-<版本>-win-x64.zip`，解压后直接运行 `bob.exe`。
+便携版：`packaging\pack-portable.ps1` 生成 `out\dist\Glance-<版本>-win-x64.zip`，解压后直接运行 `glance.exe`。
 
 **卸载**：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\uninstall.ps1          # 保留配置和缓存
-powershell -ExecutionPolicy Bypass -File scripts\uninstall.ps1 -Purge   # 连 %APPDATA%\WindowsBob 一起删
+powershell -ExecutionPolicy Bypass -File scripts\uninstall.ps1 -Purge   # 连 %APPDATA%\Glance 一起删
 ```
 
-卸载会：退出正在运行的 Bob；删除开机自启项（只删 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下名为 `WindowsBob` 的值）；删除开始菜单快捷方式、程序目录和着色器缓存（`%LOCALAPPDATA%\WindowsBob`）。Bob 不写其他注册表项，不改输入法或任何系统设置。
+卸载会：退出正在运行的 Glance；删除开机自启项（只删 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下名为 `Glance` 的值）；删除开始菜单快捷方式、程序目录和着色器缓存（`%LOCALAPPDATA%\Glance`）。Glance 不写其他注册表项，不改输入法或任何系统设置。
 
 便携版直接删掉文件夹即可；如果在托盘菜单里开过「开机时启动」，先在菜单里关掉，或运行一次 `uninstall.ps1`。
 
 ## 配置
 
-托盘菜单 →「编辑配置文件」会用记事本打开 `%APPDATA%\WindowsBob\config.json`，改完后选「重新加载配置」即可生效（快捷键也会重新注册）。
+托盘菜单 →「编辑配置文件」会用记事本打开 `%APPDATA%\Glance\config.json`，改完后选「重新加载配置」即可生效（快捷键也会重新注册）。
 
 ```json
 {
@@ -92,7 +92,7 @@ powershell -ExecutionPolicy Bypass -File scripts\uninstall.ps1 -Purge   # 连 %A
 
 ### 快捷键冲突
 
-快捷键被别的程序占用时，Bob 会弹出系统通知，托盘菜单第一项变成「快捷键 … 被占用，点此修改」。点它打开配置文件，把 `hotkey` 换成别的组合，保存后选「重新加载配置」。
+快捷键被别的程序占用时，Glance 会弹出系统通知，托盘菜单第一项变成「快捷键 … 被占用，点此修改」。点它打开配置文件，把 `hotkey` 换成别的组合，保存后选「重新加载配置」。
 
 ### 用自己的 API key（OpenAI / DeepSeek）
 
@@ -103,17 +103,17 @@ setx OPENAI_API_KEY "sk-..."      # 或
 setx DEEPSEEK_API_KEY "sk-..."
 ```
 
-`setx` 写入的是用户环境变量；Bob 每次请求时都会读一次（先读自己进程的环境，再读 `HKCU\Environment`），所以**不用重启 Bob**。然后在托盘菜单里选「OpenAI」或「DeepSeek」。
+`setx` 写入的是用户环境变量；Glance 每次请求时都会读一次（先读自己进程的环境，再读 `HKCU\Environment`），所以**不用重启 Glance**。然后在托盘菜单里选「OpenAI」或「DeepSeek」。
 
-也可以把 key 填到配置文件对应的 `api_key` 里（`%APPDATA%\WindowsBob` 只有你自己的账户和管理员能读）。`api_key_env` 可以改成任意变量名；`base_url`、`model` 可以换成任何 OpenAI 兼容的服务。
+也可以把 key 填到配置文件对应的 `api_key` 里（`%APPDATA%\Glance` 只有你自己的账户和管理员能读）。`api_key_env` 可以改成任意变量名；`base_url`、`model` 可以换成任何 OpenAI 兼容的服务。
 
-key 只用在发往该服务的 HTTPS 请求头里：不写日志、不进缓存、不出现在错误提示中（服务返回 401 时 Bob 只显示自己的提示，不转述服务的原话，因为那里面可能带着 key 的片段）。
+key 只用在发往该服务的 HTTPS 请求头里：不写日志、不进缓存、不出现在错误提示中（服务返回 401 时 Glance 只显示自己的提示，不转述服务的原话，因为那里面可能带着 key 的片段）。
 
 ## 数据与隐私
 
 - 选中的文字会发给你选的翻译服务（默认是 Google 翻译的公开网页端点 `translate.googleapis.com`；Google 不可用时短文本发给 MyMemory，可以用 `fallback` 关掉）。
-- 缓存：`%APPDATA%\WindowsBob\cache.json`，保存原文和译文，最多 300 条，最久未用的先删。可在配置里关掉（`cache: false`），或在托盘菜单「清空翻译缓存」。
-- 日志：`%APPDATA%\WindowsBob\bob.log`，只记事件、耗时、字数、程序名，不记原文、译文和 key；超过 1 MB 重新开始。
+- 缓存：`%APPDATA%\Glance\cache.json`，保存原文和译文，最多 300 条，最久未用的先删。可在配置里关掉（`cache: false`），或在托盘菜单「清空翻译缓存」。
+- 日志：`%APPDATA%\Glance\glance.log`，只记事件、耗时、字数、程序名，不记原文、译文和 key；超过 1 MB 重新开始。
 - 网络请求走系统的 WinHTTP，自动使用系统代理设置。
 
 ## 构建
@@ -121,8 +121,8 @@ key 只用在发往该服务的 HTTPS 请求头里：不写日志、不进缓存
 需要：Windows 10/11 x64、Visual Studio 2022（C++ 桌面开发）、Git for Windows、MoonBit 工具链（`moon`，已在 0.1.20261117 上验证）。
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -Configuration Release   # out\Release\bob.exe
-powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -Configuration Debug     # out\Debug\bob.exe
+powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -Configuration Release   # out\Release\glance.exe
+powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -Configuration Debug     # out\Debug\glance.exe
 ```
 
 `scripts/fetch-stillfail.sh` 只拉取 still.fail 仓库里 `stillfail.lock` 指定提交的 `libs/mbui` 目录到 `deps/`（不需要 still.fail 的其他部分）。mbui 的 Windows 宿主编译时要用 WebView2 SDK 的头文件：设置 `MBUI_WEBVIEW2_FROM` 指向本机已有的一份可以免下载，否则会从 NuGet 拉一次。构建产物和依赖都在 `out/`、`deps/`，不进 git。
@@ -130,9 +130,9 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -Configuration Debug 
 ### 自检
 
 ```powershell
-out\Release\bob.exe --selftest                       # 快捷键解析、截断、目标语言、各服务的请求/响应解析、缓存、配置、弹窗定位
-out\Release\bob.exe --smoke "Hello, world"           # 用配置里的服务真实请求一次
-out\Release\bob.exe --smoke deepseek "Hello, world"  # 指定服务
+out\Release\glance.exe --selftest                       # 快捷键解析、截断、目标语言、各服务的请求/响应解析、缓存、配置、弹窗定位
+out\Release\glance.exe --smoke "Hello, world"           # 用配置里的服务真实请求一次
+out\Release\glance.exe --smoke deepseek "Hello, world"  # 指定服务
 ```
 
 ### 真机端到端测试
@@ -144,10 +144,10 @@ out\Release\bob.exe --smoke deepseek "Hello, world"  # 指定服务
 | 参数 | 作用 |
 | --- | --- |
 | （无） | 启动；已在运行时只提示一下 |
-| `--translate` | 让正在运行的 Bob 读取当前选区并翻译（和按快捷键一样） |
+| `--translate` | 让正在运行的 Glance 读取当前选区并翻译（和按快捷键一样） |
 | `--text "<文字>"` | 翻译给定的文字 |
 | `--config` | 用记事本打开配置文件 |
-| `--quit` | 退出正在运行的 Bob |
+| `--quit` | 退出正在运行的 Glance |
 
 ## 代码结构
 
@@ -167,7 +167,7 @@ assets/              图标（scripts/make-icon.ps1 生成）与资源脚本
 scripts/             build / install / uninstall / fetch-stillfail / make-icon
 packaging/           pack-portable.ps1（便携 zip）
 patches/             对 mbui 的补丁（拉取依赖时自动打上）：字形图集 4096² → 1024²（显存少约 60 MB）；
-                     可透明的子窗口（无系统边框、无重定向位图、底色透明），卡片的超圆角和阴影才画得出来
+                     可透明的子窗口（无系统边框、无重定向位图、底色透明），系统的毛玻璃才透得出来
 tools/               开发用：drive.ps1（真机端到端测试），sync-build.ps1（从同步目录拷到本仓库再构建）
 ```
 
@@ -177,11 +177,11 @@ tools/               开发用：drive.ps1（真机端到端测试），sync-bui
 
 ## 已知限制
 
-- **以管理员身份运行的程序**：普通权限的 Bob 读不到它们的选区，也不能给它们发按键（Windows 的 UIPI 限制）。卡片会说明原因；可以复制后用托盘「翻译剪贴板中的文字」。
+- **以管理员身份运行的程序**：普通权限的 Glance 读不到它们的选区，也不能给它们发按键（Windows 的 UIPI 限制）。卡片会说明原因；可以复制后用托盘「翻译剪贴板中的文字」。
 - **只有快捷键，没有「划词即译」**：选中后不会自动弹出，需要按快捷键。
 - **VS Code 等 Electron 程序**：UIA 不一定拿得到选区，会回退到 Ctrl+C；VS Code 在**什么都没选**时按 Ctrl+C 会复制整行，所以此时翻译的是当前行。
 - **Chrome**：第一次被 UIA 访问时 Chrome 才开启无障碍树，偶尔第一次会回退到 Ctrl+C，之后走 UIA。
-- **终端**：只用 UIA，不发 Ctrl+C（Windows Terminal 的焦点元素本身没有 TextPattern，Bob 会在窗口里找它的文本控件读选区）。不提供 UIA 选区的终端请复制后用托盘菜单翻译。
+- **终端**：只用 UIA，不发 Ctrl+C（Windows Terminal 的焦点元素本身没有 TextPattern，Glance 会在窗口里找它的文本控件读选区）。不提供 UIA 选区的终端请复制后用托盘菜单翻译。
 - **Word**：开发机上没有装 Office，没有实测；Word 的正文支持 UIA TextPattern，按设计走 UIA，读不到时回退到 Ctrl+C。
 - **剪贴板回退**：被复制出来的那段文字仍会被目标程序写进剪贴板历史（Win+V）一次；位图类的 GDI 格式（CF_BITMAP 等）不单独保存，靠 CF_DIB 还原。
 - **默认的 Google 端点不是官方 API**：免密钥但可能限流（429）或变更；被限流时短文本会改用 MyMemory（每天有免费额度）。需要稳定性请配 OpenAI / DeepSeek 的 key。

@@ -1,16 +1,17 @@
-// The popup: what Bob shows by the pointer once a translation is there (never a progress bar: nothing shows until there
-// is something to read). A window of mbui's beside the first, made see-through (patches/mbui-clear-window.patch) and
-// then what it is by wb_popup_own: no frame, not on the taskbar, over the others, never taking the keyboard from the
-// program the words were read in. In it one card, drawn here with superellipse corners (mbui's own), a hairline edge
-// and a soft shadow in the margin round it: the words read (muted), the translation, a note where the words were cut,
-// and a foot with the languages and the service, and 复制. It can be dragged by any part of it but its button.
+// The popup: what Glance shows by the pointer, put up the moment the shortcut is pressed (a caret in it till something
+// comes), the words read filled in as they are read and the translation as it comes (a model's piece by piece). A
+// window of mbui's beside the first, made see-through (patches/mbui-clear-window.patch) and then what it is by
+// gl_popup_own: no frame, not on the taskbar, over the others, never taking the keyboard from the program the words
+// were read in, the system's acrylic behind it with the system's rounded corners, edge and shadow. In it one card: the
+// words read (muted), the translation, a note where the words were cut, and a foot with the languages and the
+// service, and 复制. It can be dragged by any part of it but its button.
 //
-// It comes in rising a few points as it turns opaque (170 ms, ease-out) once its window is uncovered with its first
-// frame drawn, and goes fading (110 ms) as Escape or a click outside closes it, its window hidden after.
+// Its content comes in rising a few points as it turns opaque (170 ms, ease-out) as its window is shown, and goes
+// fading (110 ms) as Escape or a click outside closes it, its window hidden after.
 //
-// Its size is the card's, laid out at its width (View::laid_size, in points) before it is placed; where it goes is
-// worked out here (place_popup: under the pointer, kept inside the work area of the pointer's monitor at that
-// monitor's scale), and the window put there by wb_popup_place with the shadow's margin round the card.
+// Its size is the card's, laid out at its width (View::laid_size, in points) each time what it shows changes; where it
+// goes is worked out here (place_popup: under the pointer, kept inside the work area of the pointer's monitor at that
+// monitor's scale, kept on the side it was first put on as it grows), and the window put there by gl_popup_place.
 
 ///|
 let pop_src : @signals.Signal[String] = @signals.signal("")
@@ -25,8 +26,13 @@ let pop_meta : @signals.Signal[String] = @signals.signal("")
 let pop_note : @signals.Signal[String] = @signals.signal("")
 
 ///|
-/// 0 a translation, 1 a word of Bob's own (nothing selected…), 2 what went wrong.
+/// 0 a translation, 1 a word of Glance's own (nothing selected…), 2 what went wrong, 3 a translation on its way (what has
+/// come of it so far, a caret after it).
 let pop_kind : @signals.Signal[Int] = @signals.signal(0)
+
+///|
+/// The caret's blink while nothing has come yet: on or dim, turned every 530 ms (card_words).
+let caret_on : @signals.Signal[Bool] = @signals.signal(true)
 
 ///|
 let pop_copied : @signals.Signal[Bool] = @signals.signal(false)
@@ -43,13 +49,8 @@ let card_w : Double = 380.0
 
 ///|
 /// The shadow's margin round the card (points: left, top, right, bottom), the window's beyond the card.
-let halo : (Double, Double, Double, Double) = (26.0, 20.0, 26.0, 32.0)
+let halo : (Double, Double, Double, Double) = (0.0, 0.0, 0.0, 0.0)
 
-///|
-let card_ground : Int64 = 0x2C2F37FFL
-
-///|
-let card_edge : Int64 = 0xFFFFFF2EL
 
 ///|
 let ink_main : Int64 = 0xF7F8FAFFL
@@ -84,6 +85,10 @@ fn pop_animate(kind : Int) -> Unit {
 let pop_up : Ref[Bool] = Ref(false)
 
 ///|
+/// Which side of the pointer the popup up now was put on: 1 under it, 2 above it.
+let placed_side : Ref[Int] = Ref(1)
+
+///|
 let theme_kept : @ui.Theme = @ui.Theme::dark()
 
 ///|
@@ -93,7 +98,7 @@ fn popup_window(root : @view.View) -> Unit {
     room.box(fn(card) { card_of(card) }) |> ignore
   })
   |> ignore
-  wb_post_built()
+  gl_post_built()
 }
 
 ///|
@@ -106,7 +111,7 @@ fn card_of(card : @view.View) -> Unit {
       shown.go(card, 1.0, @motion.tween(170.0, ease=Out))
     } else if kind == 2 {
       shown.go(card, 0.0, @motion.tween(110.0, ease=Out))
-      card.at_moment(card.cause_at() + 120.0, fn() { if pop_anim.untracked().1 == 2 { wb_popup_hide() } }, later=true)
+      card.at_moment(card.cause_at() + 120.0, fn() { if pop_anim.untracked().1 == 2 { gl_popup_hide() } }, later=true)
       |> ignore
     } else {
       shown.put(0.0)
@@ -117,16 +122,12 @@ fn card_of(card : @view.View) -> Unit {
   .shrink(Is(0.0))
   .padding(Is((17.0, 14.0, 17.0, 12.0)))
   .gap(Is(7.0))
-  .radius(Is(16.0))
-  .ground(Is(card_ground))
-  .edge(Is((1.0, card_edge)))
-  .shadow(Is((12.0, 5.0, 0x00000075L)))
   .alpha(By(fn() { shown.shown(card) }))
   .drawn_off(By(fn() { (0.0, 8.0 * (1.0 - shown.shown(card))) }))
   .on_drag(fn(d) {
     match d.kind {
-      Down => wb_drag_begin()
-      Moved => wb_drag_move()
+      Down => gl_drag_begin()
+      Moved => gl_drag_move()
       _ => ()
     }
   })
@@ -149,9 +150,25 @@ fn card_words(card : @view.View) -> Unit {
     |> ignore
   })
   |> ignore
+  card.box(fn(c) {
+    // (nothing come yet: a caret alone, blinking)
+    c.reacts(fn() { (pop_kind.get(), caret_on.get()) }, fn(v) {
+      if v.0 == 3 {
+        c.at_moment(c.cause_at() + 530.0, fn() { caret_on.set(!caret_on.untracked()) }, later=true) |> ignore
+      }
+    })
+    c
+    .laid_nowhere(By(fn() { !(pop_kind.get() == 3 && pop_text.get() == "") }))
+    .words(Is("▍"), look={ ..@view.words_plain, size: 15.0, line: 23.0, wrap: false })
+    .ink(Is(ink_soft))
+    .alpha(By(fn() { if caret_on.get() { 1.0 } else { 0.2 } }))
+    |> ignore
+  })
+  |> ignore
   card.box(fn(t) {
     t
-    .words(By(fn() { pop_text.get() }), look={
+    .laid_nowhere(By(fn() { pop_text.get() == "" }))
+    .words(By(fn() { if pop_kind.get() == 3 { pop_text.get() + "▍" } else { pop_text.get() } }), look={
       ..@view.words_plain,
       size: 15.0,
       line: 23.0,
@@ -271,6 +288,7 @@ fn place_popup(
   r : Int,
   b : Int,
   dpi : Int,
+  side? : Int = 0,
 ) -> (Int, Int, Int, Int) {
   let k = (if dpi > 0 { dpi } else { 96 }).to_double() / 96.0
   let mut pw = (w * k).ceil().to_int()
@@ -285,7 +303,9 @@ fn place_popup(
   let above = (10.0 * k).round().to_int()
   let mut x = ax - (16.0 * k).round().to_int()
   let mut y = ay + below
-  if y + ph > b {
+  // (`side`: 1 kept under the pointer, 2 kept above it, as it was first put, so a card growing as its words come does
+  // not jump to the other side; 0 under it where there is room)
+  if side == 2 || (side == 0 && y + ph > b) {
     y = ay - above - ph
   }
   if y < t {
@@ -312,10 +332,15 @@ fn own_popup() -> Unit {
   if popup_owned.val {
     return
   }
-  wb_next_clear()
+  gl_next_clear()
   let wid = @ui.window_open_here("popup")
-  if wid > 0 && wb_popup_own(wid) == 1 {
+  if wid <= 0 {
+    return
+  }
+  let own = gl_popup_own(wid)
+  if own > 0 {
     popup_owned.val = true
+    log("popup: \{if own == 1 { "acrylic behind it" } else { "no acrylic (plain)" }}")
   }
 }
 
@@ -328,11 +353,16 @@ fn popup_show(ax : Int, ay : Int) -> Unit {
     Some(c) => c.laid_size()
     None => (card_w, 120.0)
   }
-  let m = numbers_of(text_of(wb_monitor_at(ax, ay)))
+  let m = numbers_of(text_of(gl_monitor_at(ax, ay)))
   if m.length() < 5 {
     return
   }
-  let (x, y, pw, ph) = place_popup(ax, ay, w, h, m[0], m[1], m[2], m[3], m[4])
+  // (up already, as its words come: kept on the side of the pointer it was first put on)
+  let side = if pop_up.val { placed_side.val } else { 0 }
+  let (x, y, pw, ph) = place_popup(ax, ay, w, h, m[0], m[1], m[2], m[3], m[4], side~)
+  if side == 0 {
+    placed_side.val = if y >= ay { 1 } else { 2 }
+  }
   let k = (if m[4] > 0 { m[4] } else { 96 }).to_double() / 96.0
   let (hl, ht, hr, hb) = halo
   let l = (hl * k).round().to_int()
@@ -346,9 +376,9 @@ fn popup_show(ax : Int, ay : Int) -> Unit {
     pop_animate(0)
   }
   pop_up.val = true
-  wb_popup_place(x - l, y - t, pw + l + r, ph + t + b, l, t, r, b)
+  gl_popup_place(x - l, y - t, pw + l + r, ph + t + b, l, t, r, b)
   @hostapi.request_frame()
-  log("popup: card \{w.round().to_int()}x\{h.round().to_int()} pt at dpi \{m[4]}, placed \{x},\{y} \{pw}x\{ph}; \{text_of(wb_popup_state())}")
+  log("popup: card \{w.round().to_int()}x\{h.round().to_int()} pt at dpi \{m[4]}, placed \{x},\{y} \{pw}x\{ph}; \{text_of(gl_popup_state())}")
 }
 
 ///|
