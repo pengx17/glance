@@ -63,7 +63,6 @@ let theme_kept : @ui.Theme = @ui.Theme::dark()
 
 ///|
 fn popup_window(root : @view.View) -> Unit {
-  wb_popup_own() |> ignore
   root.box(fn(bg) { bg.over(Is(true)).ground(Is(ground)) |> ignore }) |> ignore
   root.box(fn(card) {
     pop_card.val = Some(card)
@@ -243,8 +242,20 @@ fn place_popup(
 }
 
 ///|
+/// Whether window 0 has been made the popup (wb_popup_own: it is made as the run's frames begin, after the tree).
+let popup_owned : Ref[Bool] = Ref(false)
+
+///|
+fn own_popup() -> Unit {
+  if !popup_owned.val && wb_popup_own() == 1 {
+    popup_owned.val = true
+  }
+}
+
+///|
 /// The popup shown for the pointer at (ax, ay), at the size its card is laid out at now.
 fn popup_show(ax : Int, ay : Int) -> Unit {
+  own_popup()
   let (w, h) = match pop_card.val {
     Some(c) => c.laid_size()
     None => (card_w, 120.0)
@@ -256,6 +267,7 @@ fn popup_show(ax : Int, ay : Int) -> Unit {
   let (x, y, pw, ph) = place_popup(ax, ay, w, h, m[0], m[1], m[2], m[3], m[4])
   wb_popup_place(x, y, pw, ph)
   @hostapi.request_frame()
+  log("popup: card \{w.round().to_int()}x\{h.round().to_int()} pt at dpi \{m[4]}, placed \{x},\{y} \{pw}x\{ph}; \{text_of(wb_popup_state())}")
 }
 
 ///|

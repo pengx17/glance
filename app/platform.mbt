@@ -131,6 +131,10 @@ extern "C" fn wb_monitor_at(x : Int, y : Int) -> Bytes = "wb_monitor_at"
 extern "C" fn wb_popup_place(x : Int, y : Int, w : Int, h : Int) -> Unit = "wb_popup_place"
 
 ///|
+/// How the popup's window stands now: "visible V cloaked C rect x,y,w,h" (the log's).
+extern "C" fn wb_popup_state() -> Bytes = "wb_popup_state"
+
+///|
 /// The hooks that close the popup (Escape, a click outside it) on, as the shortcut puts them.
 extern "C" fn wb_session_begin() -> Unit = "wb_session_begin"
 
@@ -143,6 +147,10 @@ extern "C" fn wb_clipboard_text() -> Bytes = "wb_clipboard_text"
 /// is made.
 #borrow(text)
 extern "C" fn wb_post_text(text : Bytes) -> Unit = "wb_post_text"
+
+///|
+/// {"do":"ready"} told back on "wb": between the first frames, once mbui's window is there.
+extern "C" fn wb_post_ready() -> Unit = "wb_post_ready"
 
 ///|
 /// The pointer on the screen: "x,y" (pixels).

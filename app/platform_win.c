@@ -98,6 +98,7 @@ double wb_now_ms(void) {
 #define WM_WB_TRAY (WM_APP + 60)
 #define WM_WB_AGAIN (WM_APP + 61)
 #define WM_WB_DISMISS (WM_APP + 62)
+#define WM_WB_HIDE (WM_APP + 63)
 #define WB_UNCLOAK_TIMER 21
 #define WB_HOTKEY_ID 1
 #define WB_TEXT_COPY 0x424F4254  // WM_COPYDATA's mark: text to translate, from `bob.exe --text`
@@ -219,6 +220,10 @@ static void tray_menu(int x, int y) {
 // on its frames and be dropped by Windows past its timeout), never swallowed: the key and the click go on to where they
 // were going.
 
+// Whether the popup is up (placed, not hidden since): not IsWindowVisible's, as mbui shows window 0 itself as it starts
+// (cloaked, held for its first frame), after the app has hidden it.
+static int popup_up;
+
 static HANDLE hook_thread;
 static DWORD hook_thread_id;
 static volatile LONG session_on;
@@ -231,7 +236,7 @@ static LRESULT CALLBACK mouse_ll(int code, WPARAM wp, LPARAM lp) {
     const MSLLHOOKSTRUCT *m = (const MSLLHOOKSTRUCT *)lp;
     HWND p = popup_hwnd();
     RECT r;
-    int inside = p && IsWindowVisible(p) && GetWindowRect(p, &r) && PtInRect(&r, m->pt);
+    int inside = p && popup_up && GetWindowRect(p, &r) && PtInRect(&r, m->pt);
     if (!inside) PostMessageW(tray_hwnd, WM_WB_DISMISS, 0, 0);
   }
   return CallNextHookEx(NULL, code, wp, lp);
@@ -285,6 +290,7 @@ static void hooks_off(void) {
 
 static void popup_hide_now(void) {
   HWND h = popup_hwnd();
+  popup_up = 0;
   if (tray_hwnd) KillTimer(tray_hwnd, WB_UNCLOAK_TIMER);
   if (h) ShowWindow(h, SW_HIDE);
 }
@@ -348,6 +354,12 @@ static LRESULT CALLBACK tray_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         char json[96];
         snprintf(json, sizeof json, "{\"do\":\"dismissed\",\"by\":\"%s\",\"seq\":%d}", wp == 1 ? "escape" : "click", grab_seq);
         wb_tell(json, NULL, 0);
+      }
+      return 0;
+    case WM_WB_HIDE:
+      if (!popup_up) {
+        HWND p = popup_hwnd();
+        if (p) ShowWindow(p, SW_HIDE);
       }
       return 0;
     case WM_TIMER:
@@ -517,6 +529,8 @@ int32_t wb_popup_own(void) {
   SetWindowSubclass(h, popup_proc, 1, 0);
   SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_HIDEWINDOW);
   ShowWindow(h, SW_HIDE);
+  // (hidden again once mbui is through starting: it shows window 0 itself after its first frame, where this is called)
+  if (tray_hwnd) PostMessageW(tray_hwnd, WM_WB_HIDE, 0, 0);
   return 1;
 }
 
@@ -538,14 +552,30 @@ moonbit_bytes_t wb_monitor_at(int32_t x, int32_t y) {
 void wb_popup_place(int32_t x, int32_t y, int32_t w, int32_t h) {
   HWND hw = popup_hwnd();
   if (!hw) return;
-  int was = IsWindowVisible(hw);
+  int was = popup_up;
   if (!was) {
     BOOL on = TRUE;
     DwmSetWindowAttribute(hw, DWMWA_CLOAK, &on, sizeof on);
   }
   SetWindowPos(hw, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
   InvalidateRect(hw, NULL, FALSE);
+  popup_up = 1;
   if (!was && tray_hwnd) SetTimer(tray_hwnd, WB_UNCLOAK_TIMER, 60, NULL);
+}
+
+// How the popup stands: "visible V cloaked C rect x,y,w,h" (for the log).
+moonbit_bytes_t wb_popup_state(void) {
+  HWND h = popup_hwnd();
+  RECT r = {0};
+  int cloaked = 0;
+  if (h) {
+    GetWindowRect(h, &r);
+    DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cloaked, sizeof cloaked);
+  }
+  char s[160];
+  snprintf(s, sizeof s, "hwnd %p visible %d cloaked %d rect %ld,%ld,%ldx%ld", (void *)h, h ? IsWindowVisible(h) : -1, cloaked,
+           r.left, r.top, r.right - r.left, r.bottom - r.top);
+  return wb_text(s);
 }
 
 // ---- files, the log, the environment ----
@@ -773,6 +803,8 @@ void wb_post_text(moonbit_bytes_t text) {
   snprintf(json, sizeof json, "{\"do\":\"text\",\"x\":%ld,\"y\":%ld}", p.x, p.y);
   wb_tell(json, (const uint8_t *)text, (size_t)Moonbit_array_length(text));
 }
+
+void wb_post_ready(void) { wb_tell("{\"do\":\"ready\"}", NULL, 0); }
 
 // The pointer on the screen: "x,y" (pixels).
 moonbit_bytes_t wb_cursor(void) {

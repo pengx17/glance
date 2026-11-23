@@ -53,7 +53,9 @@ fn main {
     // (translated once the popup is there: told back on "wb" between frames, as a second run's words are)
     wb_post_text(@utf8.encode(given))
   }
-  // (the popup made out of sight: it shows only once there is something in it)
+  // (the popup made out of sight: it shows only once there is something in it; made the popup once its window is
+  // there, as the first message between frames says)
+  wb_post_ready()
   @hostapi.window_hold()
   @hostapi.window_setup(40.0, 30.0, card_w, 160.0)
   @ui.run("Windows Bob", popup_window, theme=fn() { theme_kept })
@@ -186,6 +188,10 @@ fn told(json : String, bytes : Bytes?) -> Unit {
         log("dismissed (\{jtext(o, "by", "")}) while \{j.provider} was asked")
       }
       job.val = None
+    }
+    "ready" => {
+      own_popup()
+      log("popup window \{if popup_owned.val { "made" } else { "not there yet" }}")
     }
     "again" => note("Windows Bob", "已经在运行：选中文字后按 \{hotkey_shown()} 翻译。")
     "menu" => menu_chosen(jtext(o, "item", ""))

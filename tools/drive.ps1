@@ -56,6 +56,13 @@ public static class D {
     AttachThreadInput(t2, t1, false);
     return GetForegroundWindow() == h;
   }
+  [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e);
+  public static void Drag(int x0, int y0, int x1, int y1) {
+    SetCursorPos(x0, y0); System.Threading.Thread.Sleep(60);
+    mouse_event(2, 0, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(60);
+    for (int i = 1; i <= 10; i++) { SetCursorPos(x0 + (x1 - x0) * i / 10, y0 + (y1 - y0) * i / 10); System.Threading.Thread.Sleep(25); }
+    mouse_event(4, 0, 0, 0, UIntPtr.Zero);
+  }
   public static int Cloaked(IntPtr h) { int v = 0; DwmGetWindowAttribute(h, 14, out v, 4); return v; }
 }
 "@
@@ -64,14 +71,24 @@ public static class D {
 
 function Log([string]$s) { "{0:HH:mm:ss.fff} {1}" -f (Get-Date), $s }
 
-function Bob-Popup {
+function Bob-Popup([switch]$Say) {
   $bob = Get-Process bob -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "*\Programs\WindowsBob\bob.exe" } | Select-Object -First 1
-  if (-not $bob) { return $null }
+  if (-not $bob) { if ($Say) { Log "bob is not running" }; return $null }
   foreach ($h in [D]::Windows([uint32]$bob.Id)) {
     $r = New-Object D+RECT; [void][D]::GetWindowRect($h, [ref]$r)
+    if ($Say) { Log ("bob window {0} {1} at {2},{3} {4}x{5} cloaked {6}" -f $h, [D]::Cls($h), $r.Left, $r.Top, ($r.Right - $r.Left), ($r.Bottom - $r.Top), [D]::Cloaked($h)) }
     if (($r.Right - $r.Left) -gt 50 -and [D]::Cloaked($h) -eq 0) { return @{ h = $h; r = $r } }
   }
   return $null
+}
+
+# A key pressed only where the test window is the one in front (else nothing is pressed, and the test stops).
+function Key-To([IntPtr]$h, [byte[]]$keys) {
+  if ([D]::GetForegroundWindow() -ne $h) { [void][D]::Front($h); Start-Sleep -Milliseconds 200 }
+  if ([D]::GetForegroundWindow() -ne $h) { throw "not in front: $([D]::Cls([D]::GetForegroundWindow())) '$([D]::Title([D]::GetForegroundWindow()))'" }
+  foreach ($k in $keys) { [D]::Key($k, $false) }
+  Start-Sleep -Milliseconds 40
+  for ($i = $keys.Length - 1; $i -ge 0; $i--) { [D]::Key($keys[$i], $true) }
 }
 
 function Wait-Window([scriptblock]$find, [int]$ms = 20000) {
@@ -113,10 +130,7 @@ function Selection-Rect {
 }
 
 function Press-Hotkey([IntPtr]$h) {
-  if ([D]::GetForegroundWindow() -ne $h) { throw "not in front: $([D]::Cls([D]::GetForegroundWindow())) '$([D]::Title([D]::GetForegroundWindow()))'" }
-  [D]::Key(0x11, $false); [D]::Key(0x12, $false); [D]::Key(0x54, $false)
-  Start-Sleep -Milliseconds 40
-  [D]::Key(0x54, $true); [D]::Key(0x12, $true); [D]::Key(0x11, $true)
+  Key-To $h ([byte[]](0x11, 0x12, 0x54))
   Log "pressed Ctrl+Alt+T in $([D]::Cls($h))"
 }
 
@@ -124,7 +138,11 @@ $bobLog = Join-Path $env:APPDATA "WindowsBob\bob.log"
 $logAt = if (Test-Path $bobLog) { (Get-Item $bobLog).Length } else { 0 }
 $tmp = Join-Path $env:TEMP "windows-bob-drive"
 New-Item -ItemType Directory -Force $tmp | Out-Null
-$words = "Windows Bob translates the words you select in any program. Press the shortcut, and a small card appears right next to your pointer with the translation, without stealing focus from the window you are reading."
+$words = switch ($Phase) {
+  "chrome" { "Good tools stay out of the way. Select any sentence, press the shortcut, and the translation appears right next to your pointer, while the window you are reading keeps the keyboard and the selection." }
+  "vscode" { "The quick brown fox jumps over the lazy dog. Clipboard fallback: when UI Automation exposes no selection, Bob copies it and puts your clipboard back." }
+  default { "Terminals expose their selection through UI Automation, so Bob reads it without sending Ctrl+C." }
+}
 $started = @()
 $target = $null
 try {
@@ -139,7 +157,7 @@ try {
 "@ | Set-Content -Encoding UTF8 $html
     $prof = Join-Path $tmp "chrome-profile"
     $chrome = "C:\Program Files\Google\Chrome\Application\chrome.exe"
-    $p = Start-Process -FilePath $chrome -ArgumentList "--user-data-dir=`"$prof`"", "--no-first-run", "--no-default-browser-check", "--force-renderer-accessibility", "--window-position=360,220", "--window-size=1500,900", "--new-window", "`"file:///$($html -replace '\\','/')`"" -PassThru
+    $p = Start-Process -FilePath $chrome -ArgumentList "--user-data-dir=`"$prof`"", "--no-first-run", "--no-default-browser-check", "--force-renderer-accessibility", "--window-position=260,140", "--window-size=2000,1180", "--new-window", "`"file:///$($html -replace '\\','/')`"" -PassThru
     $started += $p
     $target = Wait-Window {
       Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" | Where-Object { $_.CommandLine -like "*windows-bob-drive*" -and $_.CommandLine -notlike "*--type=*" } |
@@ -175,17 +193,23 @@ try {
   if ([D]::GetForegroundWindow() -ne $target) { throw "could not bring the test window to the front" }
   # the words selected
   if ($Phase -eq "vscode") {
-    [D]::Key(0x11, $false); [D]::Key(0x41, $false); [D]::Key(0x41, $true); [D]::Key(0x11, $true)
+    Key-To $target ([byte[]](0x11, 0x41))
     Start-Sleep -Milliseconds 300
   } elseif ($Phase -eq "terminal") {
+    # (as a person selects in a terminal: dragged over its first rows with the mouse, where UIA says they are)
     $root = [System.Windows.Automation.AutomationElement]::FromHandle($target)
     $cond = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::IsTextPatternAvailableProperty), $true
     $term = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
     $tp = $term.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern)
-    $found = $tp.DocumentRange.FindText("Press the shortcut", $false, $false)
-    if (-not $found) { throw "words not found in the terminal" }
-    [void]$found.ExpandToEnclosingUnit([System.Windows.Automation.Text.TextUnit]::Line)
-    $found.Select()
+    $first = $tp.DocumentRange.Clone()
+    $first.MoveEndpointByRange([System.Windows.Automation.Text.TextPatternRangeEndpoint]::End, $first, [System.Windows.Automation.Text.TextPatternRangeEndpoint]::Start)
+    $first.ExpandToEnclosingUnit([System.Windows.Automation.Text.TextUnit]::Line)
+    $lr = $first.GetBoundingRectangles()
+    if ($lr.Length -eq 0) { throw "no first row in the terminal" }
+    $row = $lr[0]
+    Log "terminal first row $([int]$row.Left),$([int]$row.Top) $([int]$row.Width)x$([int]$row.Height)"
+    if ([D]::GetForegroundWindow() -ne $target) { throw "not in front before the drag" }
+    [D]::Drag([int]($row.Left + 2), [int]($row.Top + $row.Height / 2), [int]($row.Left + $row.Width * 0.9), [int]($row.Top + $row.Height / 2))
     Start-Sleep -Milliseconds 300
   }
   $rects = Selection-Rect
@@ -200,7 +224,7 @@ try {
   }
   Start-Sleep -Milliseconds 200
   Press-Hotkey $target
-  $pop = Wait-Window { Bob-Popup } 15000
+  try { $pop = Wait-Window { Bob-Popup } 8000 } catch { Bob-Popup -Say; throw }
   Start-Sleep -Milliseconds 700
   $pop = Bob-Popup
   $pr = $pop.r
@@ -208,18 +232,26 @@ try {
   $vs = [System.Windows.Forms.SystemInformation]::VirtualScreen
   $full = New-Object D+RECT; $full.Left = $vs.Left; $full.Top = $vs.Top; $full.Right = $vs.Right; $full.Bottom = $vs.Bottom
   $tr = New-Object D+RECT; [void][D]::GetWindowRect($target, [ref]$tr)
+  # (the close-up: the words selected and the popup, with room round them)
+  $sl = $pr.Left; $st = $pr.Top; $sr = $pr.Right
+  if ($rects) { foreach ($q in $rects) { $sl = [Math]::Min($sl, [int]$q.Left); $st = [Math]::Min($st, [int]$q.Top); $sr = [Math]::Max($sr, [int]$q.Right) } }
   $c = New-Object D+RECT
-  $c.Left = [Math]::Max($tr.Left, [Math]::Min($pr.Left, $tr.Left + 40) - 40)
-  $c.Top = [Math]::Max($full.Top, [Math]::Min($pr.Top, $tr.Top) )
-  $c.Right = [Math]::Min($full.Right, [Math]::Max($pr.Right, $tr.Left + 1200) + 40)
-  $c.Bottom = [Math]::Min($full.Bottom, $pr.Bottom + 40)
+  $c.Left = [Math]::Max($tr.Left, $sl - 90)
+  $c.Top = [Math]::Max($tr.Top, $st - 90)
+  $c.Right = [Math]::Min($tr.Right, $sr + 90)
+  $c.Bottom = [Math]::Min($full.Bottom, $pr.Bottom + 90)
   Shot "$Phase-closeup.png" $c
   Shot "$Phase-fullscreen.png" $full
   Shot "$Phase-popup.png" $pr
-  # Escape closes it
-  [D]::Key(0x1B, $false); [D]::Key(0x1B, $true)
-  Start-Sleep -Milliseconds 500
-  Log "after Escape the popup is $(if (Bob-Popup) { 'still shown' } else { 'gone' })"
+  # Escape closes it (pressed only in the test window; else the popup is closed by a message)
+  if ([D]::GetForegroundWindow() -eq $target) {
+    [D]::Key(0x1B, $false); [D]::Key(0x1B, $true)
+    Start-Sleep -Milliseconds 500
+    Log "after Escape the popup is $(if (Bob-Popup) { 'still shown' } else { 'gone' }); front: $([D]::Cls([D]::GetForegroundWindow()))"
+  } else {
+    [void][D]::PostMessage($pop.h, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
+    Log "the test window is not in front: popup closed by WM_CLOSE"
+  }
 } finally {
   if ($target) { [void][D]::PostMessage($target, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) }
   Start-Sleep -Milliseconds 800
