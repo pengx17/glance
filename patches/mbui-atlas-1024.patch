@@ -1,0 +1,28 @@
+Windows Bob's change to mbui (still.fail's libs/mbui at stillfail.lock): the glyph atlas on Windows 1024 pixels a
+side, not 4096 (64 MB of video memory held for the whole run of a tray app, from its first word drawn; PinShot made
+the same change). Its size and the shader's divisor change together, or the words are drawn from the wrong place.
+
+diff --git a/libs/mbui/src/host/win_render.cpp b/libs/mbui/src/host/win_render.cpp
+index 563ab7cbd..fb8fe8e10 100644
+--- a/libs/mbui/src/host/win_render.cpp
++++ b/libs/mbui/src/host/win_render.cpp
+@@ -35,7 +35,9 @@
+ #pragma comment(lib, "windowscodecs.lib")
+ #pragma comment(lib, "ole32.lib")
+ 
+-int mb_atlas_size = 4096;
++// (Windows Bob: 1024, not 4096: a popup of a few lines fits, its shelves let go of the least drawn as it fills, and
++// 4096 is 64 MB of the GPU held for the run from the first word drawn)
++int mb_atlas_size = 1024;
+ 
+ static ID3D11Device *dev;
+ static ID3D11DeviceContext *ctx;
+@@ -327,7 +329,7 @@ static const char *shader_src =
+     "    float2 r0 = I.rect.xy * scale, r0i = floor(r0 + 0.5);\n"
+     "    bool exact = kind == 1 && max(off.x, off.y) <= 0.5 && max(abs(r0.x - r0i.x), abs(r0.y - r0i.y)) <= 0.05 && I.prm.x == 0.0;\n"
+     "    float2 tex = exact ? floor(p * scale - r0i) + 0.5 : (p - I.rect.xy) / I.rect.zw * I.c2.zw;\n"
+-    "    float2 uv = clamp(I.c2.xy + tex, I.c2.xy + 0.5, I.c2.xy + I.c2.zw - 0.5) / 4096.0;\n"
++    "    float2 uv = clamp(I.c2.xy + tex, I.c2.xy + 0.5, I.c2.xy + I.c2.zw - 0.5) / 1024.0;\n"
+     "    float4 t = atlas.SampleLevel(samp, uv, 0);\n"
+     "    if (kind == 1) {\n"
+     "      // (a mask drawn in gray has its three the same as its alpha: as before; a glyph drawn larger or smaller than\n"

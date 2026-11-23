@@ -2,6 +2,8 @@
 
 Windows 上的划词翻译：在任意程序里选中文字，按 **Ctrl+Alt+T**，光标旁弹出一张暗色小卡片，直接给出译文。没有主窗口、不占任务栏，常驻在通知区域（托盘）。
 
+![在 Chrome 里选中英文，按 Ctrl+Alt+T](docs/popup.png)
+
 技术路线沿用 PinShot（[motion-space/pinshot](https://github.com/motion-space/pinshot)）：界面和逻辑用 MoonBit 写在 mbui（still.fail 的 `libs/mbui`）上，系统相关的部分是一层很薄的 Win32 原生代码；目录也按 PinShot 的 `app/`、`scripts/`、`packaging/` 分层。
 
 ## 用法
@@ -161,8 +163,13 @@ app/                 MoonBit + 原生层（构建时作为 mbui 旁边的一个�
 assets/              图标（scripts/make-icon.ps1 生成）与资源脚本
 scripts/             build / install / uninstall / fetch-stillfail / make-icon
 packaging/           pack-portable.ps1（便携 zip）
+patches/             对 mbui 的补丁（拉取依赖时自动打上）：字形图集 4096² → 1024²，显存少约 60 MB
 tools/               开发用：drive.ps1（真机端到端测试），sync-build.ps1（从同步目录拷到本仓库再构建）
 ```
+
+## 资源占用
+
+开发机（i9-14900K、RTX 5080、4K 150% 缩放）上常驻、弹过几次卡片之后：工作集约 100 MB，私有内存约 100 MB，独占显存约 35 MB，空闲 10 秒 CPU 0 ms。显存大头是 mbui 的 D3D11 渲染器（交换链和着色器）；字形图集已经按 PinShot 的做法从 4096² 缩到 1024²（`patches/mbui-atlas-1024.patch`，缩之前显存约 95 MB）。
 
 ## 已知限制
 
