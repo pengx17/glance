@@ -1,35 +1,25 @@
 // Translation services, each a pair of pure parts: what is asked of it (a request: method, URL, headers, body) and how
 // its answer is read. The run sends the request (http_win.c) and reads the answer here; nothing of the network is in
 // this file, so all of it is checked by --selftest.
-//
-//   google    Google Translate's public web endpoint (translate.googleapis.com, client=gtx): no key, no account. Not
-//             an official API: it may limit or change without notice (README, 已知限制).
-//   mymemory  MyMemory's free API: no key, short texts only (≤ 450 bytes). Used, where the settings' `fallback`
-//             says so, only when Google gives no answer.
-//   openai    OpenAI's chat completions, with the person's own key.
-//   deepseek  DeepSeek's (the same API), with the person's own key.
 
-///|
-#derive(Eq, Debug)
+import "json"
+
+#derive(Eq)
 struct Request {
   verb : String
   url : String
   headers : String
   body : String
   timeout : Int
-  /// The answer read as it comes (server-sent events: the models'), not whole at its end.
   stream : Bool
 }
 
-///|
-#derive(Eq, Debug)
+#derive(Eq)
 enum Answer {
-  /// The translation, and the language the service found the words in ("" not said).
   Done(String, String)
   Failed(String)
 }
 
-///|
 fn provider_name(p : String) -> String {
   match p {
     "google" => "Google 翻译"
@@ -40,12 +30,10 @@ fn provider_name(p : String) -> String {
   }
 }
 
-///|
 fn is_llm(p : String) -> Bool {
   p == "openai" || p == "deepseek"
 }
 
-///|
 fn llm_of(c : Config, p : String) -> Llm {
   if p == "deepseek" {
     c.deepseek
@@ -54,29 +42,26 @@ fn llm_of(c : Config, p : String) -> Llm {
   }
 }
 
-///|
-/// The key for `l`: the settings' own, else its environment variable's ("" none).
 fn api_key(l : Llm) -> String {
-  let own = l.key.trim(chars=" \t\r\n").to_owned()
+  let own = trim_chars(l.key, " \t\r\n")
   if own != "" {
     return own
   }
   if l.key_env == "" {
     return ""
   }
-  text_of(gl_env(cstr(l.key_env))).trim(chars=" \t\r\n").to_owned()
+  trim_chars(gl_env(l.key_env), " \t\r\n")
 }
 
 // ---- languages ----
 
-///|
-/// How much of `s`'s writing is Chinese characters (0 to 1), of the letters in it: Han against Latin, kana and Hangul
-/// (Japanese, mostly kana around its kanji, comes out low).
 fn han_share(s : String) -> Double {
   let mut han = 0
   let mut other = 0
-  for c in s {
-    let n = c.to_int()
+  let cs = str_chars(s)
+  let mut i = 0
+  while i < cs.length() {
+    let n = cs[i].to_int()
     if (n >= 0x4E00 && n <= 0x9FFF) || (n >= 0x3400 && n <= 0x4DBF) || (n >= 0x20000 && n <= 0x2A6DF) {
       han = han + 1
     } else if (n >= 0x41 && n <= 0x5A) ||
@@ -87,6 +72,7 @@ fn han_share(s : String) -> Double {
       (n >= 0xAC00 && n <= 0xD7AF) {
       other = other + 1
     }
+    i = i + 1
   }
   if han + other == 0 {
     0.0
@@ -95,31 +81,24 @@ fn han_share(s : String) -> Double {
   }
 }
 
-///|
-/// What `text` is translated into: the settings' target, or, where the words are in it already (Chinese words with
-/// a Chinese target), the other one (`target_when_same`, English by default).
 fn choose_target(c : Config, text : String) -> String {
-  if c.target.to_lower().has_prefix("zh") && han_share(text) >= 0.5 {
+  if to_ascii_lower(c.target).starts_with("zh") && han_share(text) >= 0.5 {
     c.target_alt
   } else {
     c.target
   }
 }
 
-///|
 fn lang_zh(code : String) -> String {
-  let c = code.to_lower()
+  let c = to_ascii_lower(code)
   if c == "" || c == "auto" {
     return "自动"
   }
-  if c.has_prefix("zh") {
+  if c.starts_with("zh") {
     return if c == "zh-tw" || c == "zh-hk" || c == "zh-hant" { "繁体中文" } else { "中文" }
   }
-  let mut base = c
-  for part in c.split("-") {
-    base = part.to_owned()
-    break
-  }
+  let parts = c.split("-")
+  let base = if parts.length() > 0 { parts[0] } else { c }
   match base {
     "en" => "英语"
     "ja" => "日语"
@@ -142,14 +121,12 @@ fn lang_zh(code : String) -> String {
   }
 }
 
-///|
-/// The language's name as a model is asked for it.
 fn lang_en(code : String) -> String {
-  let c = code.to_lower()
+  let c = to_ascii_lower(code)
   if c == "zh-tw" || c == "zh-hk" || c == "zh-hant" {
     return "Traditional Chinese"
   }
-  if c.has_prefix("zh") {
+  if c.starts_with("zh") {
     return "Simplified Chinese"
   }
   match c {
@@ -168,43 +145,24 @@ fn lang_en(code : String) -> String {
 
 // ---- what is translated ----
 
-///|
-/// The words as read, tidied: Windows' line ends as one, blanks at either end gone.
 fn clean_text(s : String) -> String {
-  s
-  .replace_all(old="\r\n", new="\n")
-  .replace_all(old="\r", new="\n")
-  .replace_all(old="\u{0}", new="")
-  .trim(chars=" \t\n\u{3000}\u{a0}")
-  .to_owned()
+  let s1 = s.replace("\r\n", "\n").replace("\r", "\n").replace("\u{0}", "")
+  trim_chars(s1, " \t\n\u{3000}\u{a0}")
 }
 
-///|
-/// At most `most` characters of `s` (whole characters: a pair of surrogates is one), and how many it had.
 fn cut_text(s : String, most : Int) -> (String, Int) {
-  let sb = StringBuilder()
-  let mut n = 0
-  for c in s {
-    if n < most {
-      sb.write_char(c)
-    }
-    n = n + 1
-  }
-  (sb.to_string(), n)
+  let cs = str_chars(s)
+  let n = cs.length()
+  let take = if n < most { n } else { most }
+  (chars_text(cs, 0, take), n)
 }
 
-///|
 fn char_count(s : String) -> Int {
-  let mut n = 0
-  for _ in s {
-    n = n + 1
-  }
-  n
+  str_chars(s).length()
 }
 
-///|
 fn google_request(text : String, target : String) -> Request {
-  {
+  Request::{
     verb: "POST",
     url: "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=" +
       url_encode(target) +
@@ -216,34 +174,31 @@ fn google_request(text : String, target : String) -> Request {
   }
 }
 
-///|
-/// MyMemory takes at most 500 bytes of words; None where `text` is longer.
-fn mymemory_request(text : String, target : String) -> Request? {
-  if @utf8.encode(text).length() > 450 {
+fn mymemory_request(text : String, target : String) -> Option[Request] {
+  if text.length() > 450 {
     return None
   }
-  // (it names no language by itself: the words' own guessed, as it needs one)
   let source = if han_share(text) >= 0.5 { "zh-CN" } else { "en" }
-  let t = if target.to_lower().has_prefix("zh") { "zh-CN" } else { target }
-  Some({
-    verb: "GET",
-    url: "https://api.mymemory.translated.net/get?q=" +
-      url_encode(text) +
-      "&langpair=" +
-      url_encode(source + "|" + t),
-    headers: "",
-    body: "",
-    timeout: 8000,
-    stream: false,
-  })
+  let t = if to_ascii_lower(target).starts_with("zh") { "zh-CN" } else { target }
+  Some(
+    Request::{
+      verb: "GET",
+      url: "https://api.mymemory.translated.net/get?q=" +
+        url_encode(text) +
+        "&langpair=" +
+        url_encode(source + "|" + t),
+      headers: "",
+      body: "",
+      timeout: 8000,
+      stream: false,
+    },
+  )
 }
 
-///|
 fn trim_slash(s : String) -> String {
-  s.trim(chars=" /").to_owned()
+  trim_chars(s, " /")
 }
 
-///|
 fn llm_prompt(target : String) -> String {
   "You are a translation engine. Translate the user's message into \{lang_en(target)}. " +
   "The message may be Markdown: keep its markup and structure exactly as they are (paragraphs, line breaks, lists " +
@@ -251,9 +206,7 @@ fn llm_prompt(target : String) -> String {
   "paths, identifiers and URLs untranslated. Output only the translation. Do not explain, do not add quotes or notes."
 }
 
-///|
-fn llm_request(l : Llm, key : String, text : String, target : String, stream? : Bool = false) -> Request {
-  // DeepSeek thinks first unless told not to: a translation needs no thinking, only the first words soon
+fn llm_request(l : Llm, key : String, text : String, target : String, stream~ : Bool = false) -> Request {
   let thinking = if l.base_url.contains("deepseek.com") {
     "\"thinking\":{\"type\":\"disabled\"},"
   } else {
@@ -262,7 +215,7 @@ fn llm_request(l : Llm, key : String, text : String, target : String, stream? : 
   let body = "{\"model\":\{jq(l.model)},\{thinking}\"stream\":\{if stream { "true" } else { "false" }},\"messages\":[" +
     "{\"role\":\"system\",\"content\":\{jq(llm_prompt(target))}}," +
     "{\"role\":\"user\",\"content\":\{jq(text)}}]}"
-  {
+  Request::{
     verb: "POST",
     url: trim_slash(l.base_url) + "/chat/completions",
     headers: "Content-Type: application/json\r\nAuthorization: Bearer " + key,
@@ -272,14 +225,12 @@ fn llm_request(l : Llm, key : String, text : String, target : String, stream? : 
   }
 }
 
-///|
-/// The request for service `p`, or why there is none (no key).
 fn request_for(
   c : Config,
   p : String,
   text : String,
   target : String,
-  stream? : Bool = false,
+  stream~ : Bool = false,
 ) -> Result[Request, String] {
   if is_llm(p) {
     let l = llm_of(c, p)
@@ -289,7 +240,7 @@ fn request_for(
         "没有 \{provider_name(p)} 的 API key：设置环境变量 \{l.key_env}，或在配置文件 \{p}.api_key 里填写。",
       )
     }
-    Ok(llm_request(l, key, text, target, stream~))
+    Ok(llm_request(l, key, text, target, stream=stream))
   } else if p == "mymemory" {
     match mymemory_request(text, target) {
       Some(r) => Ok(r)
@@ -304,88 +255,104 @@ fn request_for(
 
 // ---- answers ----
 
-///|
 fn parse_google(body : String) -> Answer {
-  guard json_of(body) is Some(Array(a)) && a.length() > 0 else {
-    return Failed("Google 翻译返回的内容看不懂。")
+  let a = match json_of(body) {
+    Some(json::Json::Array(arr)) =>
+      if arr.length() > 0 {
+        arr
+      } else {
+        return Failed("Google 翻译返回的内容看不懂。")
+      }
+    _ => return Failed("Google 翻译返回的内容看不懂。")
   }
-  let sb = StringBuilder()
+  let sb = StringBuilder::new()
   match a[0] {
-    Array(segs) =>
-      for seg in segs {
-        match seg {
-          Array(s) if s.length() > 0 =>
-            match s[0] {
-              String(t) => sb.write_string(t)
-              _ => ()
+    json::Json::Array(segs) => {
+      let mut i = 0
+      while i < segs.length() {
+        match segs[i] {
+          json::Json::Array(s) =>
+            if s.length() > 0 {
+              match s[0] {
+                json::Json::Str(t) => sb.write_string(t)
+                _ => ()
+              }
             }
           _ => ()
         }
+        i = i + 1
       }
+    }
     _ => ()
   }
   let src = if a.length() > 2 {
     match a[2] {
-      String(l) => l
+      json::Json::Str(l) => l
       _ => ""
     }
   } else {
     ""
   }
   let out = sb.to_string()
-  if out.trim(chars=" \n").to_owned() == "" {
+  if trim_chars(out, " \n") == "" {
     Failed("Google 翻译没有给出译文。")
   } else {
     Done(out, src)
   }
 }
 
-///|
 fn parse_mymemory(body : String) -> Answer {
-  guard json_of(body) is Some(Object(o)) else { return Failed("MyMemory 返回的内容看不懂。") }
+  let o = match json_of(body) {
+    Some(json::Json::Object(o)) => o
+    _ => return Failed("MyMemory 返回的内容看不懂。")
+  }
   let status = jint(o, "responseStatus", 0)
   match o.get("responseData") {
-    Some(Object(d)) if status == 200 => {
-      let t = jtext(d, "translatedText", "")
-      if t == "" || t.has_prefix("MYMEMORY WARNING") || t.has_prefix("QUERY LENGTH LIMIT") {
-        Failed("MyMemory 没有给出译文（可能是今天的免费额度用完了）。")
+    Some(json::Json::Object(d)) =>
+      if status == 200 {
+        let t = jtext(d, "translatedText", "")
+        if t == "" || t.starts_with("MYMEMORY WARNING") || t.starts_with("QUERY LENGTH LIMIT") {
+          Failed("MyMemory 没有给出译文（可能是今天的免费额度用完了）。")
+        } else {
+          Done(t, "")
+        }
       } else {
-        Done(t, "")
+        Failed("MyMemory 没有给出译文（状态 \{status}）。")
       }
-    }
     _ => Failed("MyMemory 没有给出译文（状态 \{status}）。")
   }
 }
 
-///|
 fn parse_llm(p : String, body : String) -> Answer {
-  guard json_of(body) is Some(Object(o)) else {
-    return Failed("\{provider_name(p)} 返回的内容看不懂。")
+  let o = match json_of(body) {
+    Some(json::Json::Object(o)) => o
+    _ => return Failed("\{provider_name(p)} 返回的内容看不懂。")
   }
   match o.get("choices") {
-    Some(Array(cs)) if cs.length() > 0 =>
-      match cs[0] {
-        Object(c) =>
-          match c.get("message") {
-            Some(Object(m)) => {
-              let t = jtext(m, "content", "").trim(chars=" \n").to_owned()
-              if t == "" {
-                Failed("\{provider_name(p)} 没有给出译文。")
-              } else {
-                Done(t, "")
+    Some(json::Json::Array(cs)) =>
+      if cs.length() > 0 {
+        match cs[0] {
+          json::Json::Object(c) =>
+            match c.get("message") {
+              Some(json::Json::Object(m)) => {
+                let t = trim_chars(jtext(m, "content", ""), " \n")
+                if t == "" {
+                  Failed("\{provider_name(p)} 没有给出译文。")
+                } else {
+                  Done(t, "")
+                }
               }
+              _ => Failed("\{provider_name(p)} 没有给出译文。")
             }
-            _ => Failed("\{provider_name(p)} 没有给出译文。")
-          }
-        _ => Failed("\{provider_name(p)} 没有给出译文。")
+          _ => Failed("\{provider_name(p)} 没有给出译文。")
+        }
+      } else {
+        Failed("\{provider_name(p)} 没有给出译文。")
       }
     _ => Failed("\{provider_name(p)} 没有给出译文。")
   }
 }
 
-///|
-/// An answer read: a translation, or what went wrong as the person is told it (never the service's own words, which
-/// may quote a key back).
 fn read_answer(p : String, status : Int, err : String, body : String) -> Answer {
   if status == 0 {
     return Failed(
@@ -420,103 +387,98 @@ fn read_answer(p : String, status : Int, err : String, body : String) -> Answer 
   }
 }
 
-///|
-/// Whether a failure of service `p` is one the fallback is asked after (no answer, or a limit): not a key's.
 fn falls_back(c : Config, p : String, status : Int) -> Bool {
   p == "google" && c.fallback == "mymemory" && (status == 0 || status == 429 || status >= 500)
 }
 
-// ---- an answer read as it comes ----
+// ---- an answer read as it comes (SSE) ----
 
-///|
-/// A stream of server-sent events (the chat completions' with "stream": true) read piece by piece: what is read kept as
-/// bytes till its line ends (a line is whole UTF-8 only then), each `data:` line's choices[0].delta.content taken.
 struct Sse {
   pending : Array[Byte]
   mut done : Bool
-  /// The lines read, in case the service answered whole after all (not as events): read as a whole answer then.
   lines : StringBuilder
 }
 
-///|
 fn Sse::new() -> Sse {
-  { pending: [], done: false, lines: StringBuilder() }
+  Sse::{ pending: [], done: false, lines: StringBuilder::new() }
 }
 
-///|
-/// The words the lines `chunk` completes add.
 fn Sse::feed(self : Sse, chunk : Bytes) -> String {
-  for i in 0..<chunk.length() {
-    self.pending.push(chunk[i])
+  let mut ci = 0
+  while ci < chunk.length() {
+    self.pending.push(chunk[ci])
+    ci = ci + 1
   }
   let mut last = -1
-  for i in 0..<self.pending.length() {
-    if self.pending[i].to_int() == 10 {
-      last = i
+  let mut pi = 0
+  while pi < self.pending.length() {
+    if self.pending[pi].to_int() == 10 {
+      last = pi
     }
+    pi = pi + 1
   }
   if last < 0 {
     return ""
   }
-  let head : Array[Byte] = []
-  for i in 0..<(last + 1) {
-    head.push(self.pending[i])
+  let head_len = last + 1
+  let head = Bytes::new(head_len)
+  let mut hi = 0
+  while hi < head_len {
+    head[hi] = self.pending[hi]
+    hi = hi + 1
   }
   let rest : Array[Byte] = []
-  for i in (last + 1)..<self.pending.length() {
-    rest.push(self.pending[i])
+  let mut ri = head_len
+  while ri < self.pending.length() {
+    rest.push(self.pending[ri])
+    ri = ri + 1
   }
   self.pending.clear()
-  for b in rest {
-    self.pending.push(b)
+  let mut rj = 0
+  while rj < rest.length() {
+    self.pending.push(rest[rj])
+    rj = rj + 1
   }
-  let text = @utf8.decode_lossy(Bytes::from_array(head)[:])
+  let text = utf8_decode_lossy(head)
   self.lines.write_string(text)
-  let out = StringBuilder()
-  for part in text.split("\n") {
-    let line = part.trim(chars=" \r").to_owned()
-    if !line.has_prefix("data:") {
+  let out = StringBuilder::new()
+  let parts = text.split("\n")
+  let mut li = 0
+  while li < parts.length() {
+    let line = trim_chars(parts[li], " \r")
+    if !line.starts_with("data:") {
+      li = li + 1
       continue
     }
-    let data = drop_chars(line, 5).trim(chars=" ").to_owned()
+    let data = trim_chars(line.slice(5, line.length()), " ")
     if data == "[DONE]" {
       self.done = true
+      li = li + 1
       continue
     }
     match json_of(data) {
-      Some(Object(o)) =>
+      Some(json::Json::Object(o)) =>
         match o.get("choices") {
-          Some(Array(cs)) if cs.length() > 0 =>
-            match cs[0] {
-              Object(c) =>
-                match c.get("delta") {
-                  Some(Object(d)) =>
-                    match d.get("content") {
-                      Some(String(t)) => out.write_string(t)
-                      _ => ()
-                    }
-                  _ => ()
-                }
-              _ => ()
+          Some(json::Json::Array(cs)) =>
+            if cs.length() > 0 {
+              match cs[0] {
+                json::Json::Object(c) =>
+                  match c.get("delta") {
+                    Some(json::Json::Object(d)) =>
+                      match d.get("content") {
+                        Some(json::Json::Str(t)) => out.write_string(t)
+                        _ => ()
+                      }
+                    _ => ()
+                  }
+                _ => ()
+              }
             }
           _ => ()
         }
       _ => ()
     }
+    li = li + 1
   }
   out.to_string()
-}
-
-///|
-/// `s` without its first `n` characters.
-fn drop_chars(s : String, n : Int) -> String {
-  let sb = StringBuilder()
-  let mut i = 0
-  for c in s {
-    if i >= n {
-      sb.write_char(c)
-    }
-    i = i + 1
-  }
-  sb.to_string()
 }

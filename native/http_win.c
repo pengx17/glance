@@ -10,7 +10,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "moonbit.h"
 
 #pragma comment(lib, "winhttp.lib")
 
@@ -31,11 +30,10 @@ double gl_now_ms(void);
 typedef struct {
   int id;
   int timeout;
-  int stream;  // an answer of 200 told as it comes, {"do":"http-chunk"} a piece (server-sent events), not kept
+  int stream;
   char *method, *url, *headers;
   uint8_t *body;
   size_t body_n;
-  // what came back
   int status;
   char err[32];
   uint8_t *got;
@@ -43,14 +41,14 @@ typedef struct {
   double ms;
 } Req;
 
-static char *dup_bytes(moonbit_bytes_t b, size_t *n) {
-  size_t len = (size_t)Moonbit_array_length(b);
-  char *p = (char *)malloc(len + 1);
-  if (!p) return NULL;
-  memcpy(p, b, len);
-  p[len] = 0;
-  if (n) *n = len;
-  return p;
+static char *dup_slice(const char *p, int64_t len, size_t *out_n) {
+  size_t n = (size_t)(len > 0 ? len : 0);
+  char *copy = (char *)malloc(n + 1);
+  if (!copy) return NULL;
+  if (n > 0 && p) memcpy(copy, p, n);
+  copy[n] = '\0';
+  if (out_n) *out_n = n;
+  return copy;
 }
 
 static void req_free(Req *r) {
@@ -86,7 +84,6 @@ static void run(Req *r) {
   URL_COMPONENTS u;
   memset(&u, 0, sizeof u);
   u.dwStructSize = sizeof u;
-  // (pointers into `url` itself: the host copied out by its length, the path running on with its query to the end)
   u.dwHostNameLength = (DWORD)-1;
   u.dwUrlPathLength = (DWORD)-1;
   u.dwExtraInfoLength = (DWORD)-1;
@@ -98,10 +95,10 @@ static void run(Req *r) {
   memcpy(host, u.lpszHostName, u.dwHostNameLength * sizeof(wchar_t));
   host[u.dwHostNameLength] = 0;
   const wchar_t *path = u.lpszUrlPath && u.dwUrlPathLength ? u.lpszUrlPath : L"/";
-  s = WinHttpOpen(L"Mozilla/5.0 (Windows NT 10.0; Win64; x64) Glance/0.1", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+  s = WinHttpOpen(L"Mozilla/5.0 (Windows NT 10.0; Win64; x64) Glance/0.2", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                   WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
   if (!s)
-    s = WinHttpOpen(L"Mozilla/5.0 (Windows NT 10.0; Win64; x64) Glance/0.1", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+    s = WinHttpOpen(L"Mozilla/5.0 (Windows NT 10.0; Win64; x64) Glance/0.2", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
                     WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
   if (!s) {
     set_err(r, GetLastError());
@@ -161,7 +158,6 @@ static void run(Req *r) {
     }
     if (!read) break;
     if (r->stream && code == 200) {
-      // (told as it comes, then let go of: the next piece read where this one was)
       char json[96];
       snprintf(json, sizeof json, "{\"do\":\"http-chunk\",\"id\":%d}", r->id);
       gl_tell(json, r->got, read);
@@ -180,17 +176,18 @@ done:
   r->ms = gl_now_ms() - t0;
 }
 
-static Req *req_of(int32_t id, moonbit_bytes_t method, moonbit_bytes_t url, moonbit_bytes_t headers, moonbit_bytes_t body,
-                   int32_t timeout_ms, int32_t stream) {
+static Req *req_of(int32_t id, const char *method, int64_t method_len, const char *url, int64_t url_len,
+                   const char *headers, int64_t headers_len, const char *body, int64_t body_len, int32_t timeout_ms,
+                   int32_t stream) {
   Req *r = (Req *)calloc(1, sizeof(Req));
   if (!r) return NULL;
   r->id = id;
   r->timeout = timeout_ms;
   r->stream = stream;
-  r->method = dup_bytes(method, NULL);
-  r->url = dup_bytes(url, NULL);
-  r->headers = dup_bytes(headers, NULL);
-  r->body = (uint8_t *)dup_bytes(body, &r->body_n);
+  r->method = dup_slice(method, method_len, NULL);
+  r->url = dup_slice(url, url_len, NULL);
+  r->headers = dup_slice(headers, headers_len, NULL);
+  r->body = (uint8_t *)dup_slice(body, body_len, &r->body_n);
   return r;
 }
 
@@ -209,11 +206,10 @@ static DWORD WINAPI http_main(void *arg) {
   return 0;
 }
 
-// A request begun (`headers`: "Name: value" lines, CRLF between): its answer told on "gl" as said above; `stream`: an
-// answer of 200 told in pieces as it comes ({"do":"http-chunk"}), then {"do":"http"} with no body.
-void gl_http(int32_t id, moonbit_bytes_t method, moonbit_bytes_t url, moonbit_bytes_t headers, moonbit_bytes_t body,
-             int32_t timeout_ms, int32_t stream) {
-  Req *r = req_of(id, method, url, headers, body, timeout_ms, stream);
+void gl_http(int32_t id, const char *method, int64_t method_len, const char *url, int64_t url_len,
+             const char *headers, int64_t headers_len, const char *body, int64_t body_len, int32_t timeout_ms,
+             int32_t stream) {
+  Req *r = req_of(id, method, method_len, url, url_len, headers, headers_len, body, body_len, timeout_ms, stream);
   if (!r) return;
   HANDLE t = CreateThread(NULL, 0, http_main, r, 0, NULL);
   if (!t) {
@@ -225,18 +221,25 @@ void gl_http(int32_t id, moonbit_bytes_t method, moonbit_bytes_t url, moonbit_by
   CloseHandle(t);
 }
 
-// The same, waited for: "status err ms\n" then the body.
-moonbit_bytes_t gl_http_now(moonbit_bytes_t method, moonbit_bytes_t url, moonbit_bytes_t headers, moonbit_bytes_t body,
-                            int32_t timeout_ms) {
-  Req *r = req_of(0, method, url, headers, body, timeout_ms, 0);
-  if (!r) return moonbit_make_bytes(0, 0);
+char *gl_http_now(const char *method, int64_t method_len, const char *url, int64_t url_len,
+                  const char *headers, int64_t headers_len, const char *body, int64_t body_len, int32_t timeout_ms) {
+  Req *r = req_of(0, method, method_len, url, url_len, headers, headers_len, body, body_len, timeout_ms, 0);
+  if (!r) {
+    char *empty = (char *)calloc(1, 1);
+    return empty;
+  }
   run(r);
   char head[96];
   int hn = snprintf(head, sizeof head, "%d %s %d\n", r->status, r->err[0] ? r->err : "-", (int)r->ms);
   size_t bn = r->status ? r->got_n : 0;
-  moonbit_bytes_t out = moonbit_make_bytes((int32_t)(hn + bn), 0);
+  char *out = (char *)malloc((size_t)hn + bn + 1);
+  if (!out) {
+    req_free(r);
+    return NULL;
+  }
   memcpy(out, head, (size_t)hn);
   if (bn) memcpy(out + hn, r->got, bn);
+  out[(size_t)hn + bn] = '\0';
   req_free(r);
   return out;
 }

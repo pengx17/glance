@@ -1,0 +1,404 @@
+// `glance.exe --selftest` and `glance.exe --smoke [service] <words>`.
+
+import "json"
+import "signals"
+import "ui"
+
+let failed : signals::Ref[Int] = signals::ref_new(0)
+let passed : signals::Ref[Int] = signals::ref_new(0)
+
+fn check(name : String, ok : Bool, got~ : String = "") -> Unit {
+  if ok {
+    passed.v = passed.v + 1
+    say("PASS \{name}")
+  } else {
+    failed.v = failed.v + 1
+    say("FAIL \{name}" + (if got == "" { "" } else { ": got \{got}" }))
+  }
+}
+
+fn show_pair(p : Option[(Int, Int)]) -> String {
+  match p {
+    Some((a, b)) => "Some(\{a}, \{b})"
+    None => "None"
+  }
+}
+
+fn show_rect(r : (Int, Int, Int, Int)) -> String {
+  let (x, y, w, h) = r
+  "\{x},\{y},\{w},\{h}"
+}
+
+fn show_answer(a : Answer) -> String {
+  match a {
+    Done(t, l) => "Done(\{t}, \{l})"
+    Failed(w) => "Failed(\{w})"
+  }
+}
+
+fn pair_eq(p : Option[(Int, Int)], a : Int, b : Int) -> Bool {
+  match p {
+    Some((x, y)) => x == a && y == b
+    None => false
+  }
+}
+
+fn is_none_pair(p : Option[(Int, Int)]) -> Bool {
+  match p {
+    None => true
+    Some(_) => false
+  }
+}
+
+fn rect_eq(r : (Int, Int, Int, Int), x : Int, y : Int, w : Int, h : Int) -> Bool {
+  r.0 == x && r.1 == y && r.2 == w && r.3 == h
+}
+
+fn is_failed(a : Answer) -> Bool {
+  match a {
+    Failed(_) => true
+    Done(_, _) => false
+  }
+}
+
+fn segs_eq(a : Array[MdSeg], b : Array[MdSeg]) -> Bool {
+  if a.length() != b.length() {
+    return false
+  }
+  let mut i = 0
+  while i < a.length() {
+    if a[i] != b[i] {
+      return false
+    }
+    i = i + 1
+  }
+  true
+}
+
+fn selftest() -> Int {
+  passed.v = 0
+  failed.v = 0
+  // the shortcut
+  check("hotkey Ctrl+Alt+T", pair_eq(parse_hotkey("Ctrl+Alt+T"), 3, 0x54), got=show_pair(parse_hotkey("Ctrl+Alt+T")))
+  check("hotkey spaces and case", pair_eq(parse_hotkey(" ctrl + shift + f1 "), 6, 0x70))
+  check("hotkey Alt+Space", pair_eq(parse_hotkey("Alt+Space"), 1, 0x20))
+  check("hotkey Win+Shift+;", pair_eq(parse_hotkey("Win+Shift+;"), 12, 0xBA))
+  check("hotkey F8 alone", pair_eq(parse_hotkey("F8"), 0, 0x77))
+  check("hotkey letter alone refused", is_none_pair(parse_hotkey("T")))
+  check("hotkey empty key refused", is_none_pair(parse_hotkey("Ctrl+")))
+  check("hotkey unknown key refused", is_none_pair(parse_hotkey("Ctrl+Alt+Foo")))
+  check("hotkey two keys refused", is_none_pair(parse_hotkey("Ctrl+A+B")))
+  check("hotkey shown", hotkey_text(3, 0x54) == "Ctrl+Alt+T", got=hotkey_text(3, 0x54))
+  check("hotkey shown F12", hotkey_text(6, 0x7B) == "Ctrl+Shift+F12", got=hotkey_text(6, 0x7B))
+  // the words
+  check("clean CRLF and blanks", clean_text("  a\r\nb\r c \u{3000}") == "a\nb\n c")
+  let (short, n1) = cut_text("abc", 5)
+  check("cut short", short == "abc" && n1 == 3)
+  let long = str_repeat("a", 4000)
+  let (cut, n2) = cut_text(long, 3000)
+  check("cut long", char_count(cut) == 3000 && n2 == 4000, got="\{char_count(cut)} of \{n2}")
+  let (emoji, n3) = cut_text("😀😀😀", 2)
+  check("cut keeps surrogate pairs whole", emoji == "😀😀" && n3 == 3, got="\{emoji} \{n3}")
+  // HTML to Markdown and Markdown blocks
+  let cf = "Version:0.9\r\nStartHTML:0000000105\r\n<html><body>\r\n<!--StartFragment--><p>Hi</p><!--EndFragment-->\r\n</body></html>"
+  check("html fragment", html_fragment(cf) == "<p>Hi</p>", got=html_fragment(cf))
+  let gh = "<p>Working, on <code>x</code>:</p><ul>\n<li>macOS <strong>27</strong> boots.</li>\n<li>Runs in <code>/var/log</code>.</li></ul><p>What is <a href=\"x\">listed</a> in <code>docs/p.md</code>.</p>"
+  let gh_md = html_to_md(gh)
+  check(
+    "html to markdown: paragraphs, list, code, bold, links' words",
+    gh_md == "Working, on `x`:\n\n- macOS **27** boots.\n- Runs in `/var/log`.\n\nWhat is listed in `docs/p.md`.",
+    got=gh_md,
+  )
+  let nested = html_to_md("<ol><li>a<ul><li>b</li></ul></li><li>c</li></ol>")
+  check("html to markdown: nested and numbered", nested == "1. a\n  - b\n2. c", got=nested)
+  let pre = html_to_md("<p>Run:</p><pre><code>x = 1\n  y</code></pre><h2>Next</h2>")
+  check("html to markdown: code block, heading", pre == "Run:\n\n```\nx = 1\n  y\n```\n\n## Next", got=pre)
+  let ent = html_to_md("<span>a &amp; b&nbsp;c &#x4E2D;&lt;</span><script>no()</script>")
+  check("html to markdown: entities, scripts left out", ent == "a & b c 中<", got=ent)
+  let loose = html_to_md("<ul><li><p>a</p></li><li><p>b</p></li></ul>")
+  check("html to markdown: an item's paragraph on its line", loose == "- a\n\n- b", got=loose)
+  let bs = md_blocks("Intro:\n\n- one `code`\n  more\n- **two**\n\n1. x\n```\nk = 1\n```")
+  let kinds_ok = bs.length() == 5 && bs[0].kind == 0 && bs[1].kind == 1 && bs[2].kind == 1 && bs[3].kind == 1 && bs[4].kind == 3
+  let marks_ok = bs.length() == 5 && bs[0].mark == "" && bs[1].mark == "•" && bs[2].mark == "•" && bs[3].mark == "1." && bs[4].mark == ""
+  check("markdown blocks: kinds and marks", kinds_ok && marks_ok)
+  check(
+    "markdown blocks: an item's next line and its code",
+    segs_eq(
+      bs[1].segs,
+      [
+        MdSeg::{ text: "one ", style: 0, src: 10 },
+        MdSeg::{ text: "code", style: 1, src: 15 },
+        MdSeg::{ text: "\n", style: 0, src: 20 },
+        MdSeg::{ text: "more", style: 0, src: 23 },
+      ],
+    ),
+  )
+  check("markdown blocks: bold, code block", bs[2].segs[0].style == 2 && bs[4].segs.length() == 1 && bs[4].segs[0].text == "k = 1")
+  let open = md_blocks("- a `b")
+  check(
+    "markdown blocks: code still open runs to the end",
+    segs_eq(open[0].segs, [MdSeg::{ text: "a ", style: 0, src: 2 }, MdSeg::{ text: "b", style: 1, src: 5 }]),
+  )
+  check("markdown as words", md_plain("# T\n\n- a\n  - b `c`") == "T\n• a\n  ◦ b c", got=md_plain("# T\n\n- a\n  - b `c`"))
+  // which language
+  let d = default_config()
+  check("English into Chinese", choose_target(d, "Hello world, this is a test.") == "zh-CN")
+  check("Chinese into English", choose_target(d, "你好，世界。这是一个测试。") == "en")
+  check("Japanese into Chinese", choose_target(d, "これは日本語のテキストです。") == "zh-CN")
+  check("mixed mostly English", choose_target(d, "Use the API 接口 for requests") == "zh-CN")
+  check("lang names", lang_zh("en") == "英语" && lang_zh("zh-CN") == "中文" && lang_zh("ja") == "日语")
+  // encoding
+  check("url_encode", url_encode("a b&c/中~") == "a%20b%26c%2F%E4%B8%AD~", got=url_encode("a b&c/中~"))
+  let jq_want = "\"a\\\"b\\\\\\n中\\" + "u0001\""
+  check("jq", jq("a\"b\\\n中\u{1}") == jq_want, got=jq("a\"b\\\n中\u{1}"))
+  let jq_rt_ok = match json_of(jq("x\"y\\z\n\t中")) {
+    Some(json::Json::Str(s)) => s == "x\"y\\z\n\t中"
+    _ => false
+  }
+  check("jq round trip", jq_rt_ok)
+  // Google
+  let g = google_request("Hello world", "zh-CN")
+  check(
+    "google request",
+    g.verb == "POST" &&
+    g.url.starts_with("https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=zh-CN") &&
+    g.body == "q=Hello%20world",
+  )
+  let gs = "[[[\"你好世界\",\"Hello world\",null,null,10]],null,\"en\",null,null,null,0.76,[],[[\"en\"],null,[0.76],[\"en\"]]]"
+  check("google answer", parse_google(gs) == Done("你好世界", "en"), got=show_answer(parse_google(gs)))
+  let g2 = "[[[\"第一句。\",\"First.\",null,null,10],[\"第二句。\",\"Second.\",null,null,10],[null,null,\"Dì èr\"]],null,\"en\"]"
+  check("google answer in pieces", parse_google(g2) == Done("第一句。第二句。", "en"), got=show_answer(parse_google(g2)))
+  check("google garbage", is_failed(parse_google("<html>")))
+  check("google empty", is_failed(parse_google("[[],null,\"en\"]")))
+  // MyMemory
+  let mm_ok = match mymemory_request("Hello", "zh-CN") {
+    Some(r) => r.verb == "GET"
+    None => false
+  }
+  check("mymemory request", mm_ok)
+  let mm_long = match mymemory_request(str_repeat("a", 500), "zh-CN") {
+    None => true
+    Some(_) => false
+  }
+  check("mymemory refuses long", mm_long)
+  let mm = "{\"responseData\":{\"translatedText\":\"你好\",\"match\":1},\"responseStatus\":200}"
+  check("mymemory answer", parse_mymemory(mm) == Done("你好", ""), got=show_answer(parse_mymemory(mm)))
+  check("mymemory quota", is_failed(parse_mymemory("{\"responseData\":{\"translatedText\":\"MYMEMORY WARNING: YOU USED ALL\"},\"responseStatus\":200}")))
+  // the models
+  let l = Llm::{ ..d.openai, base_url: "https://api.example.com/v1/" }
+  let r = llm_request(l, "sk-test", "Hello", "zh-CN")
+  check("llm url", r.url == "https://api.example.com/v1/chat/completions", got=r.url)
+  check("llm key in header only", r.headers.contains("Authorization: Bearer sk-test") && !r.body.contains("sk-test"))
+  match json_of(r.body) {
+    Some(json::Json::Object(o)) => {
+      let msgs_ok = match o.get("messages") {
+        Some(json::Json::Array(ms)) => ms.length() == 2
+        _ => false
+      }
+      check("llm body", jtext(o, "model", "") == "gpt-4o-mini" && msgs_ok)
+    }
+    _ => check("llm body", false, got=r.body)
+  }
+  check("llm prompt target", llm_prompt("zh-CN").contains("Simplified Chinese"))
+  check("openai no thinking field", !r.body.contains("thinking"))
+  match json_of(llm_request(d.deepseek, "k", "x", "zh-CN", stream=true).body) {
+    Some(json::Json::Object(o)) => {
+      let th_ok = match o.get("thinking") {
+        Some(json::Json::Object(t)) => jtext(t, "type", "") == "disabled"
+        _ => false
+      }
+      check("deepseek flash without thinking", jtext(o, "model", "") == "deepseek-flash" && th_ok)
+    }
+    _ => check("deepseek flash without thinking", false)
+  }
+  let leg_ok = match parse_config("{\"deepseek\":{\"model\":\"deepseek-chat\"}}") {
+    Ok(cfg) => cfg.deepseek.model == "deepseek-flash"
+    Err(_) => false
+  }
+  check("legacy deepseek-chat read as flash", leg_ok)
+  let ls = "{\"id\":\"x\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\" 你好 \"}}]}"
+  check("llm answer", parse_llm("openai", ls) == Done("你好", ""), got=show_answer(parse_llm("openai", ls)))
+  check("llm no choices", is_failed(parse_llm("deepseek", "{\"choices\":[]}")))
+  let a401_ok = match read_answer("openai", 401, "", "{\"error\":{\"message\":\"Incorrect API key provided: sk-abc\"}}") {
+    Failed(w) => !w.contains("sk-abc")
+    Done(_, _) => false
+  }
+  check("401 never quotes the body", a401_ok)
+  let atimeout_ok = match read_answer("google", 0, "timeout", "") {
+    Failed(w) => w.contains("超时")
+    Done(_, _) => false
+  }
+  check("timeout said", atimeout_ok)
+  check("429 falls back", falls_back(d, "google", 429) && falls_back(d, "google", 0) && !falls_back(d, "google", 400))
+  check("no fallback when off", !falls_back(Config::{ ..d, fallback: "" }, "google", 0))
+  let nokey_ok = match request_for(Config::{ ..d, openai: Llm::{ ..d.openai, key_env: "" } }, "openai", "x", "zh-CN") {
+    Err(_) => true
+    Ok(_) => false
+  }
+  check("no key, no request", nokey_ok)
+  let unk_ok = match request_for(d, "babelfish", "x", "zh-CN") {
+    Err(_) => true
+    Ok(_) => false
+  }
+  check("unknown service", unk_ok)
+  // the cache
+  let c = Cache::new(2)
+  let k1 = cache_key(d, "google", "zh-CN", "a")
+  check("cache key by language", k1 != cache_key(d, "google", "en", "a"))
+  check("cache key by model", cache_key(d, "openai", "zh-CN", "a") != cache_key(Config::{ ..d, openai: Llm::{ ..d.openai, model: "gpt-4.1" } }, "openai", "zh-CN", "a"))
+  c.put("a", "A", "en")
+  c.put("b", "B", "en")
+  let _ = c.get("a")
+  c.put("c", "C", "en")
+  let lru_ok = match (c.get("b"), c.get("a"), c.get("c")) {
+    (None, Some(_), Some(_)) => true
+    _ => false
+  }
+  check("cache lets the least used go", lru_ok)
+  let c2 = Cache::new(5)
+  c2.read(c.to_text())
+  let c2_ok = match (c2.get("a"), c2.get("c")) {
+    (Some(ia), Some(_)) => ia.text == "A" && c2.items.length() == 2
+    _ => false
+  }
+  check("cache file round trip", c2_ok)
+  // the settings
+  let rt_ok = match parse_config(config_text(d)) {
+    Ok(cfg) => cfg == d
+    Err(_) => false
+  }
+  check("settings default round trip", rt_ok)
+  let part_ok = match parse_config("{\"hotkey\":\"Alt+Q\",\"cache\":false}") {
+    Ok(cfg) => cfg.hotkey == "Alt+Q" && !cfg.cache && cfg.provider == "google"
+    Err(_) => false
+  }
+  check("settings partial", part_ok)
+  let bom_ok = match parse_config("\u{FEFF}{\"provider\":\"DeepSeek\"}") {
+    Ok(cfg) => cfg.provider == "deepseek"
+    Err(_) => false
+  }
+  check("settings with BOM", bom_ok)
+  let max_ok = match parse_config("{\"max_chars\":5}") {
+    Ok(cfg) => cfg.max_chars == 50
+    Err(_) => false
+  }
+  check("settings max_chars kept in range", max_ok)
+  let bad_ok = match parse_config("hotkey = x") {
+    Err(_) => true
+    Ok(_) => false
+  }
+  check("settings not JSON", bad_ok)
+  // where the popup goes
+  let p1 = place_popup(100, 100, 380.0, 200.0, 0, 0, 1920, 1040, 96)
+  check("place under the pointer", rect_eq(p1, 84, 120, 380, 200), got=show_rect(p1))
+  let p2 = place_popup(1900, 100, 380.0, 200.0, 0, 0, 1920, 1040, 96)
+  check("place kept off the right edge", rect_eq(p2, 1540, 120, 380, 200), got=show_rect(p2))
+  let p3 = place_popup(100, 1000, 380.0, 200.0, 0, 0, 1920, 1040, 96)
+  check("place above near the bottom", rect_eq(p3, 84, 790, 380, 200), got=show_rect(p3))
+  let p4 = place_popup(-10, 500, 380.0, 200.0, -2560, 0, 0, 1400, 144)
+  check("place on a left monitor at 150%", rect_eq(p4, -570, 530, 570, 300), got=show_rect(p4))
+  let p5 = place_popup(100, 50, 380.0, 2000.0, 0, 0, 1920, 1040, 96)
+  check("place cut to the work area", rect_eq(p5, 84, 0, 380, 1040), got=show_rect(p5))
+  let p6 = place_popup(3000, -900, 380.0, 200.0, 2560, -1080, 4480, 0, 120)
+  check("place on a monitor above at 125%", rect_eq(p6, 2980, -875, 475, 250), got=show_rect(p6))
+  let p7 = place_popup(100, 1000, 380.0, 120.0, 0, 0, 1920, 1040, 96, side=1)
+  check("place kept under the pointer as it grows", rect_eq(p7, 84, 920, 380, 120), got=show_rect(p7))
+  let p8 = place_popup(100, 100, 380.0, 120.0, 0, 0, 1920, 1040, 96, side=2)
+  check("place kept above the pointer", rect_eq(p8, 84, 0, 380, 120), got=show_rect(p8))
+  // SSE streaming
+  let ev = "data: {\"choices\":[{\"delta\":{\"content\":\"你好\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"，世界\"}}]}\n\ndata: [DONE]\n\n"
+  let all = ev.to_bytes()
+  let cut_at = 41
+  let one = all.slice(0, cut_at)
+  let two = all.slice(cut_at, all.length())
+  let sse = Sse::new()
+  let a1 = sse.feed(one)
+  let a2 = sse.feed(two)
+  check("sse pieces cut mid-character", a1 + a2 == "你好，世界" && sse.done, got="\{a1}|\{a2}|\{sse.done}")
+  let sse2 = Sse::new()
+  check("sse ignores other lines", sse2.feed(": keep-alive\n\nevent: x\ndata: {\"choices\":[]}\n".to_bytes()) == "")
+  check("llm stream body", llm_request(d.openai, "k", "x", "zh-CN", stream=true).body.contains("\"stream\":true"))
+  // reveal pacing & fade
+  check("pace: the first character at once", reveal_pace(3, 100.0, 16.0, 0.0, false, true).0 == 1)
+  let (k1p, c1p) = reveal_pace(2, 100.0, 16.0, 0.0, false, false)
+  check("pace: a piece spread over the time till the next", k1p == 0 && c1p > 0.2 && c1p < 0.4, got="\{k1p} \{c1p}")
+  let slow = steps_to_type(2, 100.0, false)
+  check("pace: two characters over about a piece's gap", slow >= 6 && slow <= 14, got="\{slow}")
+  let at_end = steps_to_type(40, 200.0, true)
+  let going = steps_to_type(40, 200.0, false)
+  check("pace: all come, caught up sooner", at_end < going, got="\{at_end} \{going}")
+  let (k_cap, c_cap) = reveal_pace(3, 30.0, 50.0, 5.0, true, false)
+  check("pace: never more than are behind", k_cap == 3 && c_cap == 0.0)
+  let fp = fade_pieces(str_chars("你好世界"), [0.0, 0.0, 300.0, 400.0], 410.0, 0xF7F8FAFFL)
+  check(
+    "fade: those in wholly in the paragraph's ink, the rest fading",
+    fp.length() == 3 &&
+    fp[0].0 == "你好" &&
+    fp[0].1 == 0L &&
+    fp[1].0 == "世" &&
+    fp[2].0 == "界" &&
+    (fp[2].1 & 0xFFL) < (fp[1].1 & 0xFFL) &&
+    (fp[1].1 & 0xFFFFFF00L) == 0xF7F8FA00L,
+  )
+  let fp2 = fade_pieces(str_chars("abc"), [0.0], 1000.0, 0xF7F8FAFFL)
+  check("fade: only those shown", fp2.length() == 1 && fp2[0].0 == "a" && fp2[0].1 == 0L)
+  say("\{passed.v} passed, \{failed.v} failed")
+  if failed.v == 0 { 0 } else { 1 }
+}
+
+fn steps_to_type(behind : Int, gap : Double, ended : Bool) -> Int {
+  let mut left = behind
+  let mut credit = 0.0
+  let mut steps = 0
+  while left > 0 && steps < 1000 {
+    let (k, c) = reveal_pace(left, gap, 16.0, credit, ended, false)
+    left = left - k
+    credit = c
+    steps = steps + 1
+  }
+  steps
+}
+
+fn smoke(args : Array[String]) -> Int {
+  let wrong = load_config()
+  if wrong != "" {
+    say("settings: \{wrong}")
+  }
+  let c = config.v
+  let (p, words) = if args.length() > 2 {
+    (args[1], args[2])
+  } else if args.length() > 1 {
+    (c.provider, args[1])
+  } else {
+    (c.provider, "Hello, world! This is Glance.")
+  }
+  let text = clean_text(words)
+  let target = choose_target(c, text)
+  match request_for(c, p, text, target) {
+    Err(why) => {
+      say("\{p}: \{why}")
+      1
+    }
+    Ok(r) => {
+      let got = gl_http_now(r.verb, r.url, r.headers, r.body, r.timeout)
+      let nl = got.index_of("\n")
+      let head = if nl >= 0 { got.slice(0, nl) } else { got }
+      let body = if nl >= 0 { got.slice(nl + 1, got.length()) } else { "" }
+      let parts = head.split(" ")
+      let status = if parts.length() > 0 { parse_int_or(parts[0], 0) } else { 0 }
+      let err = if parts.length() > 1 { parts[1] } else { "" }
+      let ms = if parts.length() > 2 { parts[2] } else { "?" }
+      match read_answer(p, status, if err == "-" { "" } else { err }, body) {
+        Done(t, src) => {
+          say("\{provider_name(p)}: \{status} in \{ms} ms, \{lang_zh(src)} → \{lang_zh(target)}")
+          say(t)
+          0
+        }
+        Failed(why) => {
+          say("\{provider_name(p)}: \{status} \{err} in \{ms} ms: \{why}")
+          1
+        }
+      }
+    }
+  }
+}
