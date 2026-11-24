@@ -78,7 +78,7 @@ powershell -ExecutionPolicy Bypass -File scripts\uninstall.ps1 -Purge   # 连 %A
   },
   "deepseek": {
     "base_url": "https://api.deepseek.com/v1",
-    "model": "deepseek-chat",
+    "model": "deepseek-flash",
     "api_key_env": "DEEPSEEK_API_KEY",
     "api_key": ""
   }

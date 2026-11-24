@@ -146,6 +146,21 @@ fn selftest() -> Int {
     _ => check("llm body", false, got=r.body)
   }
   check("llm prompt target", llm_prompt("zh-CN").contains("Simplified Chinese"))
+  check("openai no thinking field", !r.body.contains("thinking"))
+  match json_of(llm_request(d.deepseek, "k", "x", "zh-CN", stream=true).body) {
+    Some(Object(o)) =>
+      check(
+        "deepseek flash without thinking",
+        jtext(o, "model", "") == "deepseek-flash" &&
+        o.get("thinking") is Some(Object(t)) &&
+        jtext(t, "type", "") == "disabled",
+      )
+    _ => check("deepseek flash without thinking", false)
+  }
+  check(
+    "legacy deepseek-chat read as flash",
+    parse_config("{\"deepseek\":{\"model\":\"deepseek-chat\"}}") is Ok({ deepseek: { model: "deepseek-flash", .. }, .. }),
+  )
   let ls = "{\"id\":\"x\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\" 你好 \"}}]}"
   check("llm answer", parse_llm("openai", ls) == Done("你好", ""), got=show_answer(parse_llm("openai", ls)))
   check("llm no choices", parse_llm("deepseek", "{\"choices\":[]}") is Failed(_))

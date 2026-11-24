@@ -45,7 +45,7 @@ fn default_config() -> Config {
     },
     deepseek: {
       base_url: "https://api.deepseek.com/v1",
-      model: "deepseek-chat",
+      model: "deepseek-flash",
       key_env: "DEEPSEEK_API_KEY",
       key: "",
     },
@@ -91,7 +91,11 @@ fn llm_of_json(j : Json?, d : Llm) -> Llm {
   match j {
     Some(Object(o)) => {
       base_url: jtext(o, "base_url", d.base_url),
-      model: jtext(o, "model", d.model),
+      model: match jtext(o, "model", d.model) {
+        // DeepSeek retired these names (2026-07-24); files written by older Glance still have them
+        "deepseek-chat" | "deepseek-reasoner" => "deepseek-flash"
+        m => m
+      },
       key_env: jtext(o, "api_key_env", d.key_env),
       key: jtext(o, "api_key", d.key),
     }
@@ -147,6 +151,9 @@ fn load_config() -> String {
   match parse_config(raw) {
     Ok(c) => {
       config.val = c
+      if raw.contains("\"deepseek-chat\"") || raw.contains("\"deepseek-reasoner\"") {
+        save_config()
+      }
       ""
     }
     Err(why) => {

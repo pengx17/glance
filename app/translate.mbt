@@ -253,7 +253,13 @@ fn llm_prompt(target : String) -> String {
 
 ///|
 fn llm_request(l : Llm, key : String, text : String, target : String, stream? : Bool = false) -> Request {
-  let body = "{\"model\":\{jq(l.model)},\"stream\":\{if stream { "true" } else { "false" }},\"messages\":[" +
+  // DeepSeek thinks first unless told not to: a translation needs no thinking, only the first words soon
+  let thinking = if l.base_url.contains("deepseek.com") {
+    "\"thinking\":{\"type\":\"disabled\"},"
+  } else {
+    ""
+  }
+  let body = "{\"model\":\{jq(l.model)},\{thinking}\"stream\":\{if stream { "true" } else { "false" }},\"messages\":[" +
     "{\"role\":\"system\",\"content\":\{jq(llm_prompt(target))}}," +
     "{\"role\":\"user\",\"content\":\{jq(text)}}]}"
   {
