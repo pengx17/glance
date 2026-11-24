@@ -4,13 +4,13 @@ version = "0.2.0"
 license = "MIT"
 
 [dependencies]
-host = { path = "../invar-wt-host/packages/host" }
-hostapi = { path = "../invar-wt-host/packages/hostapi" }
-signals = { path = "../invar-wt-host/packages/signals" }
-text = { path = "../invar-wt-host/packages/text" }
-view = { path = "../invar-wt-host/packages/view" }
-motion = { path = "../invar-wt-host/packages/motion" }
-ui = { path = "../invar-wt-host/packages/ui" }
+host = { path = "../invar/packages/host" }
+hostapi = { path = "../invar/packages/hostapi" }
+signals = { path = "../invar/packages/signals" }
+text = { path = "../invar/packages/text" }
+view = { path = "../invar/packages/view" }
+motion = { path = "../invar/packages/motion" }
+ui = { path = "../invar/packages/ui" }
 json = { path = "../pion-packages/packages/json" }
 
 [link.windows]
