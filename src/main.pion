@@ -12,6 +12,7 @@
 import "host"
 import "hostapi"
 import "json"
+import "signals"
 import "ui"
 import "view"
 
@@ -76,7 +77,7 @@ pub fn main(_world : World) -> Int {
 
 // ---- the settings applied ----
 
-let hotkey_state : ui::Ref[Int] = ui::ref_new(0)
+let hotkey_state : signals::Ref[Int] = signals::ref_new(0)
 
 fn apply_settings(wrong : String, starting : Bool) -> Unit {
   let c = config.v
@@ -164,9 +165,9 @@ struct Job {
   mut came : Int
 }
 
-let job : ui::Ref[Option[Job]] = ui::ref_new(None)
-let http_seq : ui::Ref[Int] = ui::ref_new(0)
-let dismissed_upto : ui::Ref[Int] = ui::ref_new(0)
+let job : signals::Ref[Option[Job]] = signals::ref_new(None)
+let http_seq : signals::Ref[Int] = signals::ref_new(0)
+let dismissed_upto : signals::Ref[Int] = signals::ref_new(0)
 
 fn told(json_str : String, bytes : Option[Bytes]) -> Unit {
   let o = match json_of(json_str) {

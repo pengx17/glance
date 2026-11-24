@@ -18,20 +18,20 @@ let caret_on : signals::Signal[Bool] = signals::signal(true)
 
 // ---- the translation typed out ----
 
-let rv_to : ui::Ref[Array[Char]] = ui::ref_new([])
-let rv_at : ui::Ref[Array[Double]] = ui::ref_new([])
-let rv_now : ui::Ref[Double] = ui::ref_new(0.0)
+let rv_to : signals::Ref[Array[Char]] = signals::ref_new([])
+let rv_at : signals::Ref[Array[Double]] = signals::ref_new([])
+let rv_now : signals::Ref[Double] = signals::ref_new(0.0)
 let rv_rev : signals::Signal[Int] = signals::signal(0)
 let rv_any : signals::Signal[Bool] = signals::signal(false)
 let rv_done : signals::Signal[Bool] = signals::signal(true)
-let rv_typed : ui::Ref[Bool] = ui::ref_new(false)
-let rv_ended : ui::Ref[Bool] = ui::ref_new(true)
-let rv_gap : ui::Ref[Double] = ui::ref_new(100.0)
-let rv_came_at : ui::Ref[Double] = ui::ref_new(-1.0)
-let rv_credit : ui::Ref[Double] = ui::ref_new(0.0)
-let rv_step_at : ui::Ref[Double] = ui::ref_new(0.0)
-let rv_stepping : ui::Ref[Bool] = ui::ref_new(false)
-let rv_blocks : ui::Ref[Array[MdBlock]] = ui::ref_new([])
+let rv_typed : signals::Ref[Bool] = signals::ref_new(false)
+let rv_ended : signals::Ref[Bool] = signals::ref_new(true)
+let rv_gap : signals::Ref[Double] = signals::ref_new(100.0)
+let rv_came_at : signals::Ref[Double] = signals::ref_new(-1.0)
+let rv_credit : signals::Ref[Double] = signals::ref_new(0.0)
+let rv_step_at : signals::Ref[Double] = signals::ref_new(0.0)
+let rv_stepping : signals::Ref[Bool] = signals::ref_new(false)
+let rv_blocks : signals::Ref[Array[MdBlock]] = signals::ref_new([])
 
 let fade_ms : Double = 220.0
 let step_ms : Double = 16.0
@@ -271,8 +271,8 @@ fn reveal_step() -> Unit {
 }
 
 let pop_copied : signals::Signal[Bool] = signals::signal(false)
-let pop_full : ui::Ref[String] = ui::ref_new("")
-let pop_card : ui::Ref[Option[view::View]] = ui::ref_new(None)
+let pop_full : signals::Ref[String] = signals::ref_new("")
+let pop_card : signals::Ref[Option[view::View]] = signals::ref_new(None)
 let card_w : Double = 320.0
 let halo : (Double, Double, Double, Double) = (0.0, 0.0, 0.0, 0.0)
 
@@ -290,8 +290,8 @@ fn pop_animate(kind : Int) -> Unit {
   pop_anim.set((n + 1, kind))
 }
 
-let pop_up : ui::Ref[Bool] = ui::ref_new(false)
-let placed_side : ui::Ref[Int] = ui::ref_new(1)
+let pop_up : signals::Ref[Bool] = signals::ref_new(false)
+let placed_side : signals::Ref[Int] = signals::ref_new(1)
 let theme_kept : ui::Theme = ui::Theme::dark()
 
 fn popup_window(root : view::View) -> Unit {
@@ -427,9 +427,9 @@ let src_most : Double = 45.0
 let card_most : signals::Signal[Double] = signals::signal(440.0)
 let src_h : signals::Signal[Double] = signals::signal(0.0)
 let text_h : signals::Signal[Double] = signals::signal(18.0)
-let src_inner : ui::Ref[Option[view::View]] = ui::ref_new(None)
-let text_box : ui::Ref[Option[view::View]] = ui::ref_new(None)
-let text_inner : ui::Ref[Option[view::View]] = ui::ref_new(None)
+let src_inner : signals::Ref[Option[view::View]] = signals::ref_new(None)
+let text_box : signals::Ref[Option[view::View]] = signals::ref_new(None)
+let text_inner : signals::Ref[Option[view::View]] = signals::ref_new(None)
 
 fn fit_heights() -> String {
   match (src_inner.v, text_inner.v, text_box.v, pop_card.v) {
@@ -689,7 +689,7 @@ fn place_popup(
   (x, y, pw, ph)
 }
 
-let popup_owned : ui::Ref[Bool] = ui::ref_new(false)
+let popup_owned : signals::Ref[Bool] = signals::ref_new(false)
 
 fn own_popup() -> Unit {
   if popup_owned.v {
@@ -707,8 +707,8 @@ fn own_popup() -> Unit {
   }
 }
 
-let placed_at : ui::Ref[(Int, Int)] = ui::ref_new((0, 0))
-let placed_size : ui::Ref[(Double, Double)] = ui::ref_new((0.0, 0.0))
+let placed_at : signals::Ref[(Int, Int)] = signals::ref_new((0, 0))
+let placed_size : signals::Ref[(Double, Double)] = signals::ref_new((0.0, 0.0))
 
 fn popup_show(ax : Int, ay : Int) -> Unit {
   own_popup()

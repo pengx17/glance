@@ -1,10 +1,11 @@
 // `glance.exe --selftest` and `glance.exe --smoke [service] <words>`.
 
 import "json"
+import "signals"
 import "ui"
 
-let failed : ui::Ref[Int] = ui::ref_new(0)
-let passed : ui::Ref[Int] = ui::ref_new(0)
+let failed : signals::Ref[Int] = signals::ref_new(0)
+let passed : signals::Ref[Int] = signals::ref_new(0)
 
 fn check(name : String, ok : Bool, got~ : String = "") -> Unit {
   if ok {

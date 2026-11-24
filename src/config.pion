@@ -3,6 +3,7 @@
 // setting that is not there, or not of its kind, is its default.
 
 import "json"
+import "signals"
 import "ui"
 
 #derive(Eq)
@@ -50,7 +51,7 @@ fn default_config() -> Config {
   }
 }
 
-let config : ui::Ref[Config] = ui::ref_new(default_config())
+let config : signals::Ref[Config] = signals::ref_new(default_config())
 
 fn llm_text(l : Llm, indent : String) -> String {
   "{\n" +
