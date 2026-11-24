@@ -1,0 +1,484 @@
+// What Glance asks of the system, and nothing of its UI: one set of calls, answered on Windows by
+// native/platform_win.c, native/grab_win.cpp and native/http_win.c, plus pure-Pion UTF-8/string/JSON helpers.
+
+import "json"
+
+// ---- C FFI declarations ----
+
+extern "C" fn c_gl_start(again : Int, text : Ptr, text_len : Int64) -> Int = "gl_start"
+extern "C" fn c_gl_args() -> Ptr = "gl_args"
+extern "C" fn gl_quit() -> Unit = "gl_quit"
+extern "C" fn gl_exit(code : Int) -> Unit = "gl_exit"
+extern "C" fn c_gl_print(text : Ptr, text_len : Int64) -> Unit = "gl_print"
+extern "C" fn c_gl_log(line : Ptr, line_len : Int64) -> Unit = "gl_log"
+extern "C" fn c_gl_data_dir() -> Ptr = "gl_data_dir"
+extern "C" fn c_gl_read_file(path : Ptr, path_len : Int64) -> Ptr = "gl_read_file"
+extern "C" fn c_gl_write_file(path : Ptr, path_len : Int64, data : Ptr, data_len : Int64) -> Int = "gl_write_file"
+extern "C" fn c_gl_delete_file(path : Ptr, path_len : Int64) -> Int = "gl_delete_file"
+extern "C" fn c_gl_env(name : Ptr, name_len : Int64) -> Ptr = "gl_env"
+extern "C" fn c_gl_edit_file(path : Ptr, path_len : Int64) -> Unit = "gl_edit_file"
+extern "C" fn c_gl_open(what : Ptr, what_len : Int64) -> Unit = "gl_open"
+extern "C" fn c_gl_set_menu(lines : Ptr, lines_len : Int64) -> Unit = "gl_set_menu"
+extern "C" fn c_gl_tray_tip(text : Ptr, text_len : Int64) -> Unit = "gl_tray_tip"
+extern "C" fn c_gl_tray_note(title : Ptr, title_len : Int64, text : Ptr, text_len : Int64) -> Unit = "gl_tray_note"
+extern "C" fn gl_tray_on() -> Int = "gl_tray_on"
+extern "C" fn gl_hotkey(mods : Int, vk : Int) -> Int = "gl_hotkey"
+extern "C" fn gl_next_clear() -> Unit = "gl_next_clear"
+extern "C" fn gl_popup_own(wid : Int) -> Int = "gl_popup_own"
+extern "C" fn gl_post_built() -> Unit = "gl_post_built"
+extern "C" fn gl_popup_hide() -> Unit = "gl_popup_hide"
+extern "C" fn gl_drag_begin() -> Unit = "gl_drag_begin"
+extern "C" fn gl_drag_move() -> Unit = "gl_drag_move"
+extern "C" fn c_gl_monitor_at(x : Int, y : Int) -> Ptr = "gl_monitor_at"
+extern "C" fn gl_popup_place(x : Int, y : Int, w : Int, h : Int, l : Int, t : Int, r : Int, b : Int) -> Unit = "gl_popup_place"
+extern "C" fn c_gl_popup_state() -> Ptr = "gl_popup_state"
+extern "C" fn gl_session_begin() -> Unit = "gl_session_begin"
+extern "C" fn c_gl_clipboard_text() -> Ptr = "gl_clipboard_text"
+extern "C" fn c_gl_post_text(text : Ptr, text_len : Int64) -> Unit = "gl_post_text"
+extern "C" fn gl_post_ready() -> Unit = "gl_post_ready"
+extern "C" fn c_gl_cursor() -> Ptr = "gl_cursor"
+extern "C" fn c_gl_http(
+  id : Int,
+  verb : Ptr,
+  verb_len : Int64,
+  url : Ptr,
+  url_len : Int64,
+  headers : Ptr,
+  headers_len : Int64,
+  body : Ptr,
+  body_len : Int64,
+  timeout_ms : Int,
+  stream : Int,
+) -> Unit = "gl_http"
+extern "C" fn c_gl_http_now(
+  verb : Ptr,
+  verb_len : Int64,
+  url : Ptr,
+  url_len : Int64,
+  headers : Ptr,
+  headers_len : Int64,
+  body : Ptr,
+  body_len : Int64,
+  timeout_ms : Int,
+) -> Ptr = "gl_http_now"
+extern "C" fn gl_autostart() -> Int = "gl_autostart"
+extern "C" fn gl_set_autostart(on : Int) -> Int = "gl_set_autostart"
+extern "C" fn gl_now_ms() -> Double = "gl_now_ms"
+
+// ---- Safe wrappers ----
+
+fn take_c_str(p : Ptr) -> String {
+  let s = cstr_to_str(p)
+  ptr_free(p)
+  s
+}
+
+fn gl_start(again : Int, text : String) -> Int {
+  c_gl_start(again, str_data_ptr(text), text.length().to_int64())
+}
+
+fn gl_args() -> String { take_c_str(c_gl_args()) }
+
+fn say(line : String) -> Unit {
+  let s = line + "\n"
+  c_gl_print(str_data_ptr(s), s.length().to_int64())
+}
+
+fn log(line : String) -> Unit {
+  c_gl_log(str_data_ptr(line), line.length().to_int64())
+}
+
+fn gl_data_dir() -> String { take_c_str(c_gl_data_dir()) }
+
+fn data_file(name : String) -> String {
+  gl_data_dir() + "\\" + name
+}
+
+fn gl_read_file(path : String) -> String {
+  take_c_str(c_gl_read_file(str_data_ptr(path), path.length().to_int64()))
+}
+
+fn gl_write_file(path : String, data : String) -> Int {
+  c_gl_write_file(str_data_ptr(path), path.length().to_int64(), str_data_ptr(data), data.length().to_int64())
+}
+
+fn gl_delete_file(path : String) -> Int {
+  c_gl_delete_file(str_data_ptr(path), path.length().to_int64())
+}
+
+fn gl_env(name : String) -> String {
+  take_c_str(c_gl_env(str_data_ptr(name), name.length().to_int64()))
+}
+
+fn gl_edit_file(path : String) -> Unit {
+  c_gl_edit_file(str_data_ptr(path), path.length().to_int64())
+}
+
+fn gl_open(what : String) -> Unit {
+  c_gl_open(str_data_ptr(what), what.length().to_int64())
+}
+
+fn gl_set_menu(lines : String) -> Unit {
+  c_gl_set_menu(str_data_ptr(lines), lines.length().to_int64())
+}
+
+fn gl_tray_tip(text : String) -> Unit {
+  c_gl_tray_tip(str_data_ptr(text), text.length().to_int64())
+}
+
+fn note(title : String, text : String) -> Unit {
+  c_gl_tray_note(str_data_ptr(title), title.length().to_int64(), str_data_ptr(text), text.length().to_int64())
+}
+
+fn gl_monitor_at(x : Int, y : Int) -> String { take_c_str(c_gl_monitor_at(x, y)) }
+fn gl_popup_state() -> String { take_c_str(c_gl_popup_state()) }
+fn gl_clipboard_text() -> String { take_c_str(c_gl_clipboard_text()) }
+fn gl_post_text(text : String) -> Unit { c_gl_post_text(str_data_ptr(text), text.length().to_int64()) }
+fn gl_cursor() -> String { take_c_str(c_gl_cursor()) }
+
+fn gl_http(
+  id : Int,
+  verb : String,
+  url : String,
+  headers : String,
+  body : String,
+  timeout_ms : Int,
+  stream : Int,
+) -> Unit {
+  c_gl_http(
+    id,
+    str_data_ptr(verb),
+    verb.length().to_int64(),
+    str_data_ptr(url),
+    url.length().to_int64(),
+    str_data_ptr(headers),
+    headers.length().to_int64(),
+    str_data_ptr(body),
+    body.length().to_int64(),
+    timeout_ms,
+    stream,
+  )
+}
+
+fn gl_http_now(verb : String, url : String, headers : String, body : String, timeout_ms : Int) -> String {
+  take_c_str(
+    c_gl_http_now(
+      str_data_ptr(verb),
+      verb.length().to_int64(),
+      str_data_ptr(url),
+      url.length().to_int64(),
+      str_data_ptr(headers),
+      headers.length().to_int64(),
+      str_data_ptr(body),
+      body.length().to_int64(),
+      timeout_ms,
+    ),
+  )
+}
+
+// ---- UTF-8 / Unicode scalar / String helpers ----
+
+/// Decode a UTF-8 byte sequence (lossy: invalid sequences become U+FFFD) into a String.
+fn utf8_decode_lossy(b : Bytes) -> String {
+  let sb = StringBuilder::new()
+  let n = b.length()
+  let mut i = 0
+  while i < n {
+    let c0 = b[i].to_int()
+    if c0 < 0x80 {
+      sb.write_char(int_to_char(c0))
+      i = i + 1
+    } else if (c0 & 0xE0) == 0xC0 && i + 1 < n {
+      let c1 = b[i + 1].to_int()
+      if (c1 & 0xC0) == 0x80 {
+        let cp = ((c0 & 0x1F) << 6) | (c1 & 0x3F)
+        if cp >= 0x80 {
+          sb.write_char(int_to_char(cp))
+          i = i + 2
+        } else {
+          sb.write_char('\u{FFFD}')
+          i = i + 1
+        }
+      } else {
+        sb.write_char('\u{FFFD}')
+        i = i + 1
+      }
+    } else if (c0 & 0xF0) == 0xE0 && i + 2 < n {
+      let c1 = b[i + 1].to_int()
+      let c2 = b[i + 2].to_int()
+      if (c1 & 0xC0) == 0x80 && (c2 & 0xC0) == 0x80 {
+        let cp = ((c0 & 0x0F) << 12) | ((c1 & 0x3F) << 6) | (c2 & 0x3F)
+        if cp >= 0x800 && (cp < 0xD800 || cp > 0xDFFF) {
+          sb.write_char(int_to_char(cp))
+          i = i + 3
+        } else {
+          sb.write_char('\u{FFFD}')
+          i = i + 1
+        }
+      } else {
+        sb.write_char('\u{FFFD}')
+        i = i + 1
+      }
+    } else if (c0 & 0xF8) == 0xF0 && i + 3 < n {
+      let c1 = b[i + 1].to_int()
+      let c2 = b[i + 2].to_int()
+      let c3 = b[i + 3].to_int()
+      if (c1 & 0xC0) == 0x80 && (c2 & 0xC0) == 0x80 && (c3 & 0xC0) == 0x80 {
+        let cp = ((c0 & 0x07) << 18) | ((c1 & 0x3F) << 12) | ((c2 & 0x3F) << 6) | (c3 & 0x3F)
+        if cp >= 0x10000 && cp <= 0x10FFFF {
+          sb.write_char(int_to_char(cp))
+          i = i + 4
+        } else {
+          sb.write_char('\u{FFFD}')
+          i = i + 1
+        }
+      } else {
+        sb.write_char('\u{FFFD}')
+        i = i + 1
+      }
+    } else {
+      sb.write_char('\u{FFFD}')
+      i = i + 1
+    }
+  }
+  sb.to_string()
+}
+
+fn text_of(b : Bytes) -> String {
+  utf8_decode_lossy(b)
+}
+
+/// Convert a Unicode scalar Int to Char (replacing invalid surrogates/out-of-range with U+FFFD).
+fn int_to_char(cp : Int) -> Char {
+  if cp >= 0 && cp <= 0x10FFFF && (cp < 0xD800 || cp > 0xDFFF) {
+    cp.unsafe_to_char()
+  } else {
+    '\u{FFFD}'
+  }
+}
+
+/// Decode a UTF-8 String into Unicode scalar values (`Array[Char]`).
+fn str_chars(s : String) -> Array[Char] {
+  let out : Array[Char] = []
+  let n = s.length()
+  let mut i = 0
+  while i < n {
+    let c0 = s.code_unit_at(i)
+    if c0 < 0x80 {
+      out.push(int_to_char(c0))
+      i = i + 1
+    } else if (c0 & 0xE0) == 0xC0 && i + 1 < n {
+      let c1 = s.code_unit_at(i + 1)
+      let cp = ((c0 & 0x1F) << 6) | (c1 & 0x3F)
+      out.push(int_to_char(cp))
+      i = i + 2
+    } else if (c0 & 0xF0) == 0xE0 && i + 2 < n {
+      let c1 = s.code_unit_at(i + 1)
+      let c2 = s.code_unit_at(i + 2)
+      let cp = ((c0 & 0x0F) << 12) | ((c1 & 0x3F) << 6) | (c2 & 0x3F)
+      out.push(int_to_char(cp))
+      i = i + 3
+    } else if (c0 & 0xF8) == 0xF0 && i + 3 < n {
+      let c1 = s.code_unit_at(i + 1)
+      let c2 = s.code_unit_at(i + 2)
+      let c3 = s.code_unit_at(i + 3)
+      let cp = ((c0 & 0x07) << 18) | ((c1 & 0x3F) << 12) | ((c2 & 0x3F) << 6) | (c3 & 0x3F)
+      out.push(int_to_char(cp))
+      i = i + 4
+    } else {
+      out.push('\u{FFFD}')
+      i = i + 1
+    }
+  }
+  out
+}
+
+fn char_in(c : Char, set : Array[Char]) -> Bool {
+  let mut i = 0
+  while i < set.length() {
+    if set[i] == c {
+      return true
+    }
+    i = i + 1
+  }
+  false
+}
+
+fn trim_chars(s : String, chars : String) -> String {
+  let cs = str_chars(s)
+  let set = str_chars(chars)
+  let mut lo = 0
+  let mut hi = cs.length()
+  while lo < hi && char_in(cs[lo], set) {
+    lo = lo + 1
+  }
+  while hi > lo && char_in(cs[hi - 1], set) {
+    hi = hi - 1
+  }
+  chars_text(cs, lo, hi)
+}
+
+fn trim_end_chars(s : String, chars : String) -> String {
+  let cs = str_chars(s)
+  let set = str_chars(chars)
+  let mut hi = cs.length()
+  while hi > 0 && char_in(cs[hi - 1], set) {
+    hi = hi - 1
+  }
+  chars_text(cs, 0, hi)
+}
+
+fn to_ascii_lower(s : String) -> String {
+  let sb = StringBuilder::new()
+  let cs = str_chars(s)
+  let mut i = 0
+  while i < cs.length() {
+    let n = cs[i].to_int()
+    if n >= 0x41 && n <= 0x5A {
+      sb.write_char(int_to_char(n + 32))
+    } else {
+      sb.write_char(cs[i])
+    }
+    i = i + 1
+  }
+  sb.to_string()
+}
+
+fn is_ascii_alpha(c : Char) -> Bool {
+  let n = c.to_int()
+  (n >= 0x41 && n <= 0x5A) || (n >= 0x61 && n <= 0x7A)
+}
+
+fn is_ascii_digit(c : Char) -> Bool {
+  let n = c.to_int()
+  n >= 0x30 && n <= 0x39
+}
+
+fn to_ascii_lower_char(c : Char) -> Char {
+  let n = c.to_int()
+  if n >= 0x41 && n <= 0x5A { int_to_char(n + 32) } else { c }
+}
+
+fn str_repeat(s : String, n : Int) -> String {
+  let sb = StringBuilder::new()
+  let mut i = 0
+  while i < n {
+    sb.write_string(s)
+    i = i + 1
+  }
+  sb.to_string()
+}
+
+fn parse_int_or(s : String, fallback : Int) -> Int {
+  match s.to_int() {
+    Some(v) => v
+    None => fallback
+  }
+}
+
+/// A comma-separated line's numbers.
+fn numbers_of(s : String) -> Array[Int] {
+  let out : Array[Int] = []
+  let parts = s.split(",")
+  let mut i = 0
+  while i < parts.length() {
+    let t = trim_chars(parts[i], " ")
+    out.push(parse_int_or(t, 0))
+    i = i + 1
+  }
+  out
+}
+
+// ---- JSON helpers (backed by AFK-surf/pion-packages `json`) ----
+
+fn json_of(s : String) -> Option[json::Json] {
+  match json::parse(s) {
+    Ok(v) => Some(v)
+    Err(_) => None
+  }
+}
+
+fn jtext(o : json::JsonObject, k : String, fallback : String) -> String {
+  match o.get(k) {
+    Some(json::Json::Str(s)) => s
+    _ => fallback
+  }
+}
+
+fn jint(o : json::JsonObject, k : String, fallback : Int) -> Int {
+  match o.get(k) {
+    Some(json::Json::Int(n)) => n.to_int()
+    Some(json::Json::Float(v)) => v.to_int()
+    _ => fallback
+  }
+}
+
+fn jbool(o : json::JsonObject, k : String, fallback : Bool) -> Bool {
+  match o.get(k) {
+    Some(json::Json::Bool(b)) => b
+    _ => fallback
+  }
+}
+
+fn hex_digit(n : Int) -> Char {
+  let d = "0123456789ABCDEF"
+  int_to_char(d.code_unit_at(n & 15))
+}
+
+/// `s` as a JSON string, quoted.
+fn jq(s : String) -> String {
+  let sb = StringBuilder::new()
+  sb.write_char('"')
+  let cs = str_chars(s)
+  let mut i = 0
+  while i < cs.length() {
+    let c = cs[i]
+    let n = c.to_int()
+    if c == '"' {
+      sb.write_string("\\\"")
+    } else if c == '\\' {
+      sb.write_string("\\\\")
+    } else if c == '\n' {
+      sb.write_string("\\n")
+    } else if c == '\r' {
+      sb.write_string("\\r")
+    } else if c == '\t' {
+      sb.write_string("\\t")
+    } else if n < 0x20 {
+      sb.write_string("\\" + "u00")
+      sb.write_char(hex_digit(n >> 4))
+      sb.write_char(hex_digit(n & 15))
+    } else {
+      sb.write_char(c)
+    }
+    i = i + 1
+  }
+  sb.write_char('"')
+  sb.to_string()
+}
+
+/// `s` percent-encoded as a URL's query takes it (UTF-8; letters, digits and -_.~ as they are).
+fn url_encode(s : String) -> String {
+  let sb = StringBuilder::new()
+  let b = s.to_bytes()
+  let mut i = 0
+  while i < b.length() {
+    let n = b[i].to_int()
+    let plain = (n >= 0x30 && n <= 0x39) ||
+      (n >= 0x41 && n <= 0x5A) ||
+      (n >= 0x61 && n <= 0x7A) ||
+      n == 0x2D ||
+      n == 0x5F ||
+      n == 0x2E ||
+      n == 0x7E
+    if plain {
+      sb.write_char(int_to_char(n))
+    } else {
+      sb.write_char('%')
+      sb.write_char(hex_digit(n >> 4))
+      sb.write_char(hex_digit(n & 15))
+    }
+    i = i + 1
+  }
+  sb.to_string()
+}

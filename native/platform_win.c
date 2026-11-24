@@ -1,10 +1,11 @@
-// Glance's Windows side (platform.mbt says what each call is), PinShot's way (its app/platform_win.c): what is the
+// Glance's Windows side (src/platform.pion says what each call is): what is the
 // system's and nothing of the UI. The one run per person, the notification area's icon and its menu, the global
-// shortcut, the popup (mbui's window 0: no frame, not on the taskbar, over the others, never taking the keyboard), the
-// hooks that close it (Escape, a click outside it), the settings' files, the log, starting with Windows.
+// shortcut, the popup (invar's transparent child window: no frame, not on the taskbar, over the others, never taking
+// the keyboard), the hooks that close it (Escape, a click outside it), the settings' files, the log, starting with
+// Windows.
 //
 // What happens outside the frames (the shortcut, the icon's menu, the popup dismissed, a selection read, an HTTP answer)
-// is told the app on its channel "gl" (mb_post: @ui.on_message_said) as JSON, with bytes beside where there are some.
+// is told the app on its channel "gl" (mb_post -> ui::on_message_said) as JSON, with bytes beside where there are some.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <windowsx.h>
@@ -17,7 +18,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "moonbit.h"
 
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
@@ -28,9 +28,11 @@
 #pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "shcore.lib")
 
-// (mbui's Windows host, linked in the same program)
+// (invar's Windows host, linked in the same program — zero local patches)
 extern void mb_post(const char *channel, const char *json, size_t len, const uint8_t *bytes, size_t blen);
 extern void *mb_app_hwnd_of(int wid);
+extern void mb_app_next_clear(void);
+extern void mb_render_set_atlas_size(int size);
 
 // (grab_win.cpp: the selection read on a thread of its own)
 int gl_grab_begin(int id, int x, int y);
@@ -39,16 +41,22 @@ int gl_grab_begin(int id, int x, int y);
 
 void gl_tell(const char *json, const uint8_t *bytes, size_t n) { mb_post("gl", json, strlen(json), bytes, n); }
 
-static moonbit_bytes_t gl_bytes(const void *p, size_t n) {
-  moonbit_bytes_t b = moonbit_make_bytes((int32_t)n, 0);
-  if (n > 0 && p) memcpy(b, p, n);
-  return b;
+static char *gl_dup_str(const char *s, size_t n) {
+  char *out = (char *)malloc(n + 1);
+  if (!out) return NULL;
+  if (n > 0 && s) memcpy(out, s, n);
+  out[n] = '\0';
+  return out;
 }
 
-static moonbit_bytes_t gl_text(const char *s) { return gl_bytes(s, strlen(s)); }
+static char *gl_text(const char *s) { return gl_dup_str(s ? s : "", s ? strlen(s) : 0); }
 
 // UTF-8 (`n` bytes, or up to a NUL where n < 0) as UTF-16, malloc'd.
 wchar_t *gl_wide_n(const char *utf8, int n) {
+  if (!utf8 || n == 0) {
+    wchar_t *empty = (wchar_t *)calloc(1, sizeof(wchar_t));
+    return empty;
+  }
   int w = MultiByteToWideChar(CP_UTF8, 0, utf8, n, NULL, 0);
   wchar_t *out = (wchar_t *)malloc(sizeof(wchar_t) * (size_t)(w + 1));
   if (!out) return NULL;
@@ -57,11 +65,10 @@ wchar_t *gl_wide_n(const char *utf8, int n) {
   return out;
 }
 
-// A MoonBit Bytes (UTF-8, a NUL at its end or not) as UTF-16, malloc'd.
-static wchar_t *gl_wide_of(moonbit_bytes_t b) {
-  int n = (int)Moonbit_array_length(b);
-  while (n > 0 && b[n - 1] == 0) n--;
-  return gl_wide_n((const char *)b, n);
+static wchar_t *gl_wide_slice(const char *s, int64_t len) {
+  int n = (int)(len > 0 ? len : 0);
+  while (n > 0 && s[n - 1] == 0) n--;
+  return gl_wide_n(s, n);
 }
 
 // UTF-16 as UTF-8, malloc'd (its length in *len).
@@ -76,12 +83,10 @@ char *gl_utf8_n(const wchar_t *w, int n, int *len) {
   return out;
 }
 
-static moonbit_bytes_t gl_utf8_bytes(const wchar_t *w) {
+static char *gl_utf8_cstr(const wchar_t *w) {
   int n = 0;
   char *u = gl_utf8_n(w, -1, &n);
-  moonbit_bytes_t b = gl_bytes(u, u ? (size_t)n : 0);
-  free(u);
-  return b;
+  return u ? u : gl_text("");
 }
 
 double gl_now_ms(void) {
@@ -146,8 +151,8 @@ static void tray_gone(void) {
 }
 
 // The icon's tooltip (UTF-8).
-void gl_tray_tip(moonbit_bytes_t text) {
-  wchar_t *w = gl_wide_of(text);
+void gl_tray_tip(const char *text, int64_t len) {
+  wchar_t *w = gl_wide_slice(text, len);
   if (!w) return;
   lstrcpynW(tray_tip, w, 128);
   free(w);
@@ -164,11 +169,10 @@ static char menu_keys[MENU_MOST][32];
 static char menu_flags[MENU_MOST][8];
 static int menu_n;
 
-void gl_set_menu(moonbit_bytes_t lines) {
+void gl_set_menu(const char *s, int64_t len) {
   for (int i = 0; i < menu_n; i++) free(menu_words[i]);
   menu_n = 0;
-  int n = (int)Moonbit_array_length(lines);
-  const char *s = (const char *)lines;
+  int n = (int)(len > 0 ? len : 0);
   int at = 0;
   while (at < n && menu_n < MENU_MOST) {
     int end = at;
@@ -215,30 +219,18 @@ static void tray_menu(int x, int y) {
 }
 
 // ---- the hooks that close the popup ----
-//
-// From the shortcut until the popup is gone (gl_session_end), Escape pressed anywhere or a press of a mouse button
-// outside the popup closes it. Watched by low-level hooks on a thread of their own (a hook on mbui's thread would wait
-// on its frames and be dropped by Windows past its timeout), never swallowed: the key and the click go on to where they
-// were going.
 
-// Whether the popup is up (placed, not hidden since): not IsWindowVisible's, as mbui shows window 0 itself as it starts
-// (cloaked, held for its first frame), after the app has hidden it.
 static int popup_up;
-
 static HANDLE hook_thread;
 static DWORD hook_thread_id;
 static volatile LONG session_on;
 
-// The popup: a window of mbui's beside the first (made see-through by mb_app_next_clear, gl_popup_own), the first kept
-// hidden; its card drawn by the app with a margin round it for its shadow (popup_inset, pixels: left, top, right,
-// bottom), which is not the card.
 static int popup_wid;
 static int popup_inset[4];
-static int popup_leaving;  // closed, its going under way (the app hides it at its end): placed again, it comes in anew
-static int popup_dragged;  // moved by hand since it was shown: placed again (grown), it stays where it was put
+static int popup_leaving;
+static int popup_dragged;
 static HWND popup_hwnd(void) { return popup_wid > 0 ? (HWND)mb_app_hwnd_of(popup_wid) : NULL; }
 
-// Whether the screen's point `pt` is on the card (not its shadow's margin).
 static int on_card(POINT pt) {
   HWND p = popup_hwnd();
   RECT r;
@@ -268,7 +260,6 @@ static LRESULT CALLBACK key_ll(int code, WPARAM wp, LPARAM lp) {
 }
 
 static DWORD WINAPI hook_main(void *arg) {
-  // (its message queue made before it says it is ready: a WM_QUIT posted from then on is never lost)
   MSG first;
   PeekMessageW(&first, NULL, WM_USER, WM_USER, PM_NOREMOVE);
   SetEvent((HANDLE)arg);
@@ -304,14 +295,7 @@ static void hooks_off(void) {
 }
 
 // ---- the popup shown and hidden ----
-//
-// How it comes in and goes is the app's (its card's alpha and place, mbui's motion): here it is only shown, the app told
-// {"do":"shown"} (its coming in begins then), and hidden once the app is through with its going.
 
-// The popup's window grown (or shrunk) to its card's new size over GROW_MS, eased out, rather than at once: a line typed
-// out more, the card a line taller, its window following smoothly. What the card draws is laid out at its new size
-// from the first (top down, so the window's foot uncovers it as it comes); its window's steps are ours, on a timer of
-// the icon's window (the app's thread), each a SetWindowPos that never activates it.
 #define GROW_MS 150.0
 static int grow_on;
 static RECT grow_from, grow_to;
@@ -322,7 +306,6 @@ static void grow_put(const RECT *r) {
   if (hw) SetWindowPos(hw, NULL, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOACTIVATE | SWP_NOZORDER);
 }
 
-// Its way given up: at its end (`at_end`: the window put where it was going), or where it is.
 static void grow_stop(int at_end) {
   if (!grow_on) return;
   grow_on = 0;
@@ -348,7 +331,6 @@ static void grow_step(void) {
   grow_put(&r);
 }
 
-// The window on its way from where it is to `to`.
 static void grow_start(const RECT *to) {
   HWND hw = popup_hwnd();
   RECT now;
@@ -370,26 +352,20 @@ static void popup_hide_now(void) {
   if (h) ShowWindow(h, SW_HIDE);
 }
 
-// The popup hidden (its going over).
 void gl_popup_hide(void) { popup_hide_now(); }
 
-// The session over: the popup hidden, the hooks let go.
 void gl_session_end(void) {
   popup_hide_now();
   hooks_off();
 }
 
-// A session begun by the app itself (a text from the menu or from `--text`): the hooks on as the shortcut puts them.
 void gl_session_begin(void) { hooks_on(); }
 
-// Something that starts a translation: the selection read on its own thread (grab_win.cpp), the app told
-// {"do":"grabbed",...} when it is.
 static void translate_asked(void) {
   POINT p;
   GetCursorPos(&p);
   grab_seq++;
   hooks_on();
-  // (the popup put up at once, before anything is read: {"do":"hotkey"}; what is read follows as {"do":"grabbed"})
   {
     char json[128];
     snprintf(json, sizeof json, "{\"do\":\"hotkey\",\"id\":%d,\"x\":%ld,\"y\":%ld}", grab_seq, p.x, p.y);
@@ -413,7 +389,7 @@ static LRESULT CALLBACK tray_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_HOTKEY:
       if (wp == GL_HOTKEY_ID) translate_asked();
       return 0;
-    case WM_GL_AGAIN:  // started again: as its arguments say (gl_start)
+    case WM_GL_AGAIN:
       if (wp == 1) gl_tell("{\"do\":\"menu\",\"item\":\"config\"}", NULL, 0);
       else if (wp == 2) gl_tell("{\"do\":\"menu\",\"item\":\"quit\"}", NULL, 0);
       else if (wp == 3) translate_asked();
@@ -472,31 +448,45 @@ static LRESULT CALLBACK tray_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
   return DefWindowProcW(h, msg, wp, lp);
 }
 
+static wchar_t gl_class[96] = L"Glance.Tray";
+static wchar_t gl_mutex[96] = L"Local\\Glance.OneRun";
+static int gl_test_mode;
+
+static void gl_init_identity(void) {
+  wchar_t id[64] = {0};
+  DWORD n = GetEnvironmentVariableW(L"GLANCE_TEST_ID", id, 64);
+  if (n > 0 && n < 64) {
+    gl_test_mode = 1;
+    _snwprintf(gl_class, 95, L"Glance.Tray.%ls", id);
+    _snwprintf(gl_mutex, 95, L"Local\\Glance.OneRun.%ls", id);
+  }
+}
+
 static void tray_window_made(void) {
   if (tray_hwnd) return;
   WNDCLASSEXW wc = {sizeof wc};
   wc.lpfnWndProc = tray_proc;
   wc.hInstance = GetModuleHandleW(NULL);
-  wc.lpszClassName = GL_CLASS;
+  wc.lpszClassName = gl_class;
   RegisterClassExW(&wc);
-  // (a top-level window never shown, not HWND_MESSAGE's: Explorer's TaskbarCreated is broadcast to top-level ones)
-  tray_hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, GL_CLASS, L"Glance", WS_POPUP, 0, 0, 0, 0, NULL, NULL, wc.hInstance, NULL);
+  tray_hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, gl_class, L"Glance", WS_POPUP, 0, 0, 0, 0, NULL, NULL, wc.hInstance, NULL);
 }
 
-// The run begun: 1 it is the one run (its icon put), 0 another runs already, told `again` (0 say it runs, 1 open the
-// settings, 2 quit, 3 translate the selection) or handed `text` to translate: this one ends.
-int32_t gl_start(int32_t again, moonbit_bytes_t text) {
+int32_t gl_start(int32_t again, const char *text, int64_t text_len) {
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-  one_run = CreateMutexW(NULL, TRUE, L"Local\\Glance.OneRun");
+  gl_init_identity();
+  // Use a compact 1024x1024 glyph atlas (1 MB vs 16 MB) via upstream invar host API — zero local patches.
+  mb_render_set_atlas_size(1024);
+  one_run = CreateMutexW(NULL, TRUE, gl_mutex);
   if (one_run && GetLastError() == ERROR_ALREADY_EXISTS) {
-    HWND other = FindWindowW(GL_CLASS, NULL);
+    HWND other = FindWindowW(gl_class, NULL);
     if (other) {
       DWORD pid = 0;
       GetWindowThreadProcessId(other, &pid);
       AllowSetForegroundWindow(pid);
-      int n = (int)Moonbit_array_length(text);
-      if (n > 0) {
-        COPYDATASTRUCT cd = {GL_TEXT_COPY, (DWORD)n, text};
+      int n = (int)(text_len > 0 ? text_len : 0);
+      if (n > 0 && text) {
+        COPYDATASTRUCT cd = {GL_TEXT_COPY, (DWORD)n, (PVOID)text};
         SendMessageW(other, WM_COPYDATA, 0, (LPARAM)&cd);
       } else {
         PostMessageW(other, WM_GL_AGAIN, (WPARAM)again, 0);
@@ -505,7 +495,6 @@ int32_t gl_start(int32_t again, moonbit_bytes_t text) {
     return 0;
   }
   tray_window_made();
-  // (mbui's compiled shaders kept in %LOCALAPPDATA%\Glance\shaders: the next start loads them, not compiles them)
   if (!_wgetenv(L"MBUI_SHADERS")) {
     wchar_t local[MAX_PATH] = {0}, dir[MAX_PATH * 2] = {0};
     DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH);
@@ -520,16 +509,17 @@ int32_t gl_start(int32_t again, moonbit_bytes_t text) {
   taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
   ChangeWindowMessageFilterEx(tray_hwnd, taskbar_created, MSGFLT_ALLOW, NULL);
   ChangeWindowMessageFilterEx(tray_hwnd, WM_COPYDATA, MSGFLT_ALLOW, NULL);
-  tray_put();
-  atexit(tray_gone);
+  if (!gl_test_mode) {
+    tray_put();
+    atexit(tray_gone);
+  }
   return 1;
 }
 
 int32_t gl_tray_on(void) { return tray_on; }
 
-// The global shortcut set to `mods` (Alt 1, Ctrl 2, Shift 4, Win 8) with `vk` (0: none): 1 it is ours, 0 another
-// program (or the system) has it.
 int32_t gl_hotkey(int32_t mods, int32_t vk) {
+  if (gl_test_mode) return 1;
   if (!tray_hwnd) return 0;
   if (hotkey_on) UnregisterHotKey(tray_hwnd, GL_HOTKEY_ID);
   hotkey_on = 0;
@@ -538,13 +528,12 @@ int32_t gl_hotkey(int32_t mods, int32_t vk) {
   return hotkey_on;
 }
 
-// A note from the icon (the system's notification).
-void gl_tray_note(moonbit_bytes_t title, moonbit_bytes_t text) {
+void gl_tray_note(const char *title, int64_t title_len, const char *text, int64_t text_len) {
   if (!tray_on) return;
   NOTIFYICONDATAW n = tray;
   n.uFlags = NIF_INFO;
   n.dwInfoFlags = NIIF_INFO;
-  wchar_t *t = gl_wide_of(title), *b = gl_wide_of(text);
+  wchar_t *t = gl_wide_slice(title, title_len), *b = gl_wide_slice(text, text_len);
   if (t) lstrcpynW(n.szInfoTitle, t, 64);
   if (b) lstrcpynW(n.szInfo, b, 256);
   free(t);
@@ -559,10 +548,8 @@ static LRESULT CALLBACK popup_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_
   (void)data;
   switch (msg) {
     case WM_MOUSEACTIVATE:
-      // (a click in it never takes the keyboard from the program the words were read in)
       return MA_NOACTIVATE;
     case WM_DPICHANGED:
-      // (moved onto a monitor of another scale: the place given kept, the app lays itself out at the new scale)
       InvalidateRect(h, NULL, FALSE);
       return 0;
     case WM_CLOSE:
@@ -587,16 +574,8 @@ static LRESULT CALLBACK popup_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_
   return DefSubclassProc(h, msg, wp, lp);
 }
 
-// The app's windows made what they are: window 0 (mbui's first, which the app draws nothing in) hidden for good, not
-// on the taskbar; window `wid` (made see-through: mb_app_next_clear) the popup: over the others, never activated
-// (WS_EX_NOACTIVATE), not on the taskbar nor in Alt+Tab, no corners, edge or shadow of DWM's (the card draws its own),
-// hidden till it is placed. 1 done.
-extern void mb_app_next_clear(void);
 void gl_next_clear(void) { mb_app_next_clear(); }
 
-// The system's acrylic behind window `h`, tinted `abgr` (AABBGGRR): user32's SetWindowCompositionAttribute, which
-// Windows' own flyouts are made with (not in its headers). Drawn whether or not the window is active, as a popup that
-// never takes the keyboard needs: DWM's documented backdrop (DWMWA_SYSTEMBACKDROP_TYPE) goes plain while it is inactive.
 typedef struct {
   int state;
   int flags;
@@ -633,7 +612,6 @@ int32_t gl_popup_own(int32_t wid) {
   ex &= ~(LONG_PTR)WS_EX_APPWINDOW;
   ex |= WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST;
   SetWindowLongPtrW(h, GWL_EXSTYLE, ex);
-  // (the system's: its rounded corners, its hairline edge and shadow, its acrylic behind what the card draws)
   DWM_WINDOW_CORNER_PREFERENCE corner = DWMWCP_ROUND;
   DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &corner, sizeof corner);
   BOOL dark = TRUE;
@@ -644,17 +622,13 @@ int32_t gl_popup_own(int32_t wid) {
   DwmExtendFrameIntoClientArea(h, &m);
   int acr = acrylic_behind(h, 0xC4332E2Bu);
   SetWindowSubclass(h, popup_proc, 1, 0);
-  // (its first frame drawn out of the screens' reach, its card made and laid out with it, so the first popup is
-  // measured as every other is; hidden once that frame is drawn: {"do":"built"}, gl_popup_hide)
   SetWindowPos(h, HWND_TOPMOST, -32000, -32000, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
   return acr ? 1 : 2;
 }
 
-// The popup's card made (its first frame): told back as {"do":"built"}, between frames.
 void gl_post_built(void) { gl_tell("{\"do\":\"built\"}", NULL, 0); }
 
-// The monitor nearest (x, y) (the screen's pixels): "left,top,right,bottom,dpi" of its work area.
-moonbit_bytes_t gl_monitor_at(int32_t x, int32_t y) {
+char *gl_monitor_at(int32_t x, int32_t y) {
   POINT p = {x, y};
   HMONITOR mon = MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST);
   MONITORINFO mi = {sizeof mi};
@@ -666,8 +640,6 @@ moonbit_bytes_t gl_monitor_at(int32_t x, int32_t y) {
   return gl_text(s);
 }
 
-// The popup's window at x, y, w by h (the screen's pixels), its card inset by l, t, r, b within it (the shadow's margin),
-// over the others, shown without the keyboard (placed again as its card grows: only moved where it changed).
 void gl_popup_place(int32_t x, int32_t y, int32_t w, int32_t h, int32_t l, int32_t t, int32_t r, int32_t b) {
   HWND hw = popup_hwnd();
   if (!hw) return;
@@ -679,12 +651,10 @@ void gl_popup_place(int32_t x, int32_t y, int32_t w, int32_t h, int32_t l, int32
   popup_inset[2] = r;
   popup_inset[3] = b;
   if (!was) {
-    // (coming in: there at once, where it is put)
     grow_stop(0);
     popup_dragged = 0;
     SetWindowPos(hw, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
   } else {
-    // (up: grown to its new size from where it is, or where it is going; moved by hand, it stays where it was put)
     RECT at;
     if (grow_on) at = grow_to;
     else if (!GetWindowRect(hw, &at)) at.left = at.top = at.right = at.bottom = 0;
@@ -698,12 +668,10 @@ void gl_popup_place(int32_t x, int32_t y, int32_t w, int32_t h, int32_t l, int32
     if (!EqualRect(&to, &at)) grow_start(&to);
   }
   popup_up = 1;
-  // (what it showed last is its card faded to nothing, or nothing yet: shown at once, the card coming in from there)
   if (!was) gl_tell("{\"do\":\"shown\"}", NULL, 0);
 }
 
-// How the popup stands: "visible V cloaked C rect x,y,w,h" (for the log).
-moonbit_bytes_t gl_popup_state(void) {
+char *gl_popup_state(void) {
   HWND h = popup_hwnd();
   RECT r = {0};
   int cloaked = 0;
@@ -718,9 +686,6 @@ moonbit_bytes_t gl_popup_state(void) {
 }
 
 // ---- the popup dragged ----
-//
-// A press on the card (not on its button) and the pointer moved: the window follows the pointer, by our own SetWindowPos
-// (not the system's move loop, which would activate it and take the keyboard from the program the words were read in).
 
 static POINT drag_from;
 static RECT drag_rect;
@@ -728,7 +693,6 @@ static RECT drag_rect;
 void gl_drag_begin(void) {
   HWND h = popup_hwnd();
   if (!h) return;
-  // (growing: put at the size it was growing to, then moved from there)
   grow_stop(1);
   GetCursorPos(&drag_from);
   GetWindowRect(h, &drag_rect);
@@ -740,7 +704,6 @@ void gl_drag_move(void) {
   POINT p;
   GetCursorPos(&p);
   if (p.x != drag_from.x || p.y != drag_from.y) popup_dragged = 1;
-  // (grown meanwhile, a line more typed out: at that size at once, moved by hand)
   grow_stop(1);
   SetWindowPos(h, NULL, drag_rect.left + (p.x - drag_from.x), drag_rect.top + (p.y - drag_from.y), 0, 0,
                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
@@ -750,8 +713,7 @@ void gl_drag_move(void) {
 
 static wchar_t data_dir[MAX_PATH * 2];
 
-// The folder of the settings, the cache and the log (%APPDATA%\Glance, or GLANCE_DATA_DIR), made.
-moonbit_bytes_t gl_data_dir(void) {
+char *gl_data_dir(void) {
   if (!data_dir[0]) {
     DWORD n = GetEnvironmentVariableW(L"GLANCE_DATA_DIR", data_dir, MAX_PATH);
     if (!n || n >= MAX_PATH) {
@@ -764,30 +726,34 @@ moonbit_bytes_t gl_data_dir(void) {
     }
     if (data_dir[0]) CreateDirectoryW(data_dir, NULL);
   }
-  return gl_utf8_bytes(data_dir);
+  return gl_utf8_cstr(data_dir);
 }
 
-moonbit_bytes_t gl_read_file(moonbit_bytes_t path) {
-  wchar_t *w = gl_wide_of(path);
-  if (!w) return moonbit_make_bytes(0, 0);
+char *gl_read_file(const char *path, int64_t path_len) {
+  wchar_t *w = gl_wide_slice(path, path_len);
+  if (!w) return gl_text("");
   HANDLE f = CreateFileW(w, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
   free(w);
-  if (f == INVALID_HANDLE_VALUE) return moonbit_make_bytes(0, 0);
+  if (f == INVALID_HANDLE_VALUE) return gl_text("");
   LARGE_INTEGER sz;
-  if (!GetFileSizeEx(f, &sz) || sz.QuadPart > 64 * 1024 * 1024) {
+  if (!GetFileSizeEx(f, &sz) || sz.QuadPart <= 0 || sz.QuadPart > 64 * 1024 * 1024) {
     CloseHandle(f);
-    return moonbit_make_bytes(0, 0);
+    return gl_text("");
   }
-  moonbit_bytes_t b = moonbit_make_bytes((int32_t)sz.QuadPart, 0);
+  char *b = (char *)malloc((size_t)sz.QuadPart + 1);
+  if (!b) {
+    CloseHandle(f);
+    return gl_text("");
+  }
   DWORD got = 0;
   ReadFile(f, b, (DWORD)sz.QuadPart, &got, NULL);
   CloseHandle(f);
+  b[got] = '\0';
   return b;
 }
 
-// `data` written to `path` whole, through a temporary file renamed over it: 1 when it is there.
-int32_t gl_write_file(moonbit_bytes_t path, moonbit_bytes_t data) {
-  wchar_t *w = gl_wide_of(path);
+int32_t gl_write_file(const char *path, int64_t path_len, const char *data, int64_t data_len) {
+  wchar_t *w = gl_wide_slice(path, path_len);
   if (!w) return 0;
   size_t wl = wcslen(w);
   wchar_t *tmp = (wchar_t *)malloc((wl + 8) * sizeof(wchar_t));
@@ -801,7 +767,7 @@ int32_t gl_write_file(moonbit_bytes_t path, moonbit_bytes_t data) {
   int ok = 0;
   if (f != INVALID_HANDLE_VALUE) {
     DWORD put = 0;
-    DWORD n = (DWORD)Moonbit_array_length(data);
+    DWORD n = (DWORD)(data_len > 0 ? data_len : 0);
     ok = WriteFile(f, data, n, &put, NULL) && put == n;
     CloseHandle(f);
     if (ok) ok = MoveFileExW(tmp, w, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) ? 1 : 0;
@@ -812,21 +778,19 @@ int32_t gl_write_file(moonbit_bytes_t path, moonbit_bytes_t data) {
   return ok;
 }
 
-int32_t gl_delete_file(moonbit_bytes_t path) {
-  wchar_t *w = gl_wide_of(path);
+int32_t gl_delete_file(const char *path, int64_t path_len) {
+  wchar_t *w = gl_wide_slice(path, path_len);
   if (!w) return 0;
   int ok = DeleteFileW(w) ? 1 : 0;
   free(w);
   return ok;
 }
 
-// A line in the log (glance.log in the data folder), its local time before it; begun anew past 1 MB. The app never
-// writes what was read or translated there, nor a key: only what happened and how long it took.
-void gl_log(moonbit_bytes_t line) {
+void gl_log(const char *line, int64_t line_len) {
   static wchar_t path[MAX_PATH * 2];
   if (!path[0]) {
-    moonbit_bytes_t d = gl_data_dir();
-    (void)d;
+    char *d = gl_data_dir();
+    free(d);
     if (!data_dir[0]) return;
     _snwprintf(path, MAX_PATH * 2 - 1, L"%ls\\glance.log", data_dir);
   }
@@ -846,7 +810,7 @@ void gl_log(moonbit_bytes_t line) {
   }
   SYSTEMTIME t;
   GetLocalTime(&t);
-  int ll = (int)Moonbit_array_length(line);
+  int ll = (int)(line_len > 0 ? line_len : 0);
   while (ll > 0 && line[ll - 1] == 0) ll--;
   char head[48];
   int n = snprintf(head, sizeof head, "%04d-%02d-%02d %02d:%02d:%02d.%03d ", t.wYear, t.wMonth, t.wDay, t.wHour,
@@ -860,32 +824,29 @@ void gl_log(moonbit_bytes_t line) {
   size += put;
 }
 
-// An environment variable: the run's own, else the person's as set since (HKCU\Environment: `setx` takes effect without
-// starting Glance again). "" where there is none.
-moonbit_bytes_t gl_env(moonbit_bytes_t name) {
-  wchar_t *w = gl_wide_of(name);
+char *gl_env(const char *name, int64_t name_len) {
+  wchar_t *w = gl_wide_slice(name, name_len);
   if (!w || !w[0]) {
     free(w);
-    return moonbit_make_bytes(0, 0);
+    return gl_text("");
   }
   wchar_t buf[2048];
   DWORD n = GetEnvironmentVariableW(w, buf, 2048);
   if (n > 0 && n < 2048) {
     free(w);
-    return gl_utf8_bytes(buf);
+    return gl_utf8_cstr(buf);
   }
   DWORD type = 0, size = sizeof buf - sizeof(wchar_t);
   LONG r = RegGetValueW(HKEY_CURRENT_USER, L"Environment", w, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND, &type,
                         buf, &size);
   free(w);
-  if (r != ERROR_SUCCESS) return moonbit_make_bytes(0, 0);
+  if (r != ERROR_SUCCESS) return gl_text("");
   buf[size / sizeof(wchar_t) < 2047 ? size / sizeof(wchar_t) : 2047] = 0;
-  return gl_utf8_bytes(buf);
+  return gl_utf8_cstr(buf);
 }
 
-// A file opened in Notepad (the settings: plain JSON).
-void gl_edit_file(moonbit_bytes_t path) {
-  wchar_t *w = gl_wide_of(path);
+void gl_edit_file(const char *path, int64_t path_len) {
+  wchar_t *w = gl_wide_slice(path, path_len);
   if (!w) return;
   size_t n = wcslen(w) + 3;
   wchar_t *q = (wchar_t *)malloc(n * sizeof(wchar_t));
@@ -898,22 +859,20 @@ void gl_edit_file(moonbit_bytes_t path) {
   free(w);
 }
 
-// A folder shown in Explorer, or a link opened in the browser.
-void gl_open(moonbit_bytes_t what) {
-  wchar_t *w = gl_wide_of(what);
+void gl_open(const char *what, int64_t what_len) {
+  wchar_t *w = gl_wide_slice(what, what_len);
   if (!w) return;
   ShellExecuteW(NULL, L"open", w, NULL, NULL, SW_SHOWNORMAL);
   free(w);
 }
 
-// The run's arguments after the program's name, one a line (UTF-8).
-moonbit_bytes_t gl_args(void) {
+char *gl_args(void) {
   int argc = 0;
   LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-  if (!argv) return moonbit_make_bytes(0, 0);
+  if (!argv) return gl_text("");
   size_t total = 1;
   for (int i = 1; i < argc; i++) total += wcslen(argv[i]) * 3 + 1;
-  char *out = (char *)malloc(total);
+  char *out = (char *)malloc(total + 1);
   size_t len = 0;
   for (int i = 1; out && i < argc; i++) {
     int n = WideCharToMultiByte(CP_UTF8, 0, argv[i], -1, out + len, (int)(total - len), NULL, NULL);
@@ -921,13 +880,12 @@ moonbit_bytes_t gl_args(void) {
     out[len++] = '\n';
   }
   LocalFree(argv);
-  moonbit_bytes_t b = gl_bytes(out, out ? len : 0);
-  free(out);
-  return b;
+  if (!out) return gl_text("");
+  out[len] = '\0';
+  return out;
 }
 
-// Text written to the console (or the file it was redirected to), as is: for --selftest and --smoke.
-void gl_print(moonbit_bytes_t text) {
+void gl_print(const char *text, int64_t text_len) {
   static int attached;
   if (!attached) {
     attached = 1;
@@ -935,11 +893,11 @@ void gl_print(moonbit_bytes_t text) {
   }
   HANDLE o = GetStdHandle(STD_OUTPUT_HANDLE);
   if (!o || o == INVALID_HANDLE_VALUE) return;
-  int n = (int)Moonbit_array_length(text);
+  int n = (int)(text_len > 0 ? text_len : 0);
   while (n > 0 && text[n - 1] == 0) n--;
   DWORD put = 0;
   if (GetFileType(o) == FILE_TYPE_CHAR) {
-    wchar_t *w = gl_wide_n((const char *)text, n);
+    wchar_t *w = gl_wide_n(text, n);
     if (w) {
       WriteConsoleW(o, w, (DWORD)wcslen(w), &put, NULL);
       free(w);
@@ -949,34 +907,31 @@ void gl_print(moonbit_bytes_t text) {
   }
 }
 
-// The clipboard's text (UTF-8, "" none): the icon's 翻译剪贴板, asked by the person.
-moonbit_bytes_t gl_clipboard_text(void) {
-  moonbit_bytes_t out = NULL;
+char *gl_clipboard_text(void) {
+  char *out = NULL;
   for (int i = 0; i < 20 && !OpenClipboard(tray_hwnd); i++) Sleep(10);
   HANDLE d = GetClipboardData(CF_UNICODETEXT);
   const wchar_t *w = d ? (const wchar_t *)GlobalLock(d) : NULL;
   if (w) {
-    out = gl_utf8_bytes(w);
+    out = gl_utf8_cstr(w);
     GlobalUnlock(d);
   }
   CloseClipboard();
-  return out ? out : moonbit_make_bytes(0, 0);
+  return out ? out : gl_text("");
 }
 
-// Words to translate, told back as a second run's are (WM_COPYDATA): {"do":"text","x":…,"y":…} with them beside.
-void gl_post_text(moonbit_bytes_t text) {
-  POINT p;
+void gl_post_text(const char *text, int64_t text_len) {
+  POINT p = {0, 0};
   GetCursorPos(&p);
   char json[128];
   snprintf(json, sizeof json, "{\"do\":\"text\",\"x\":%ld,\"y\":%ld}", p.x, p.y);
-  gl_tell(json, (const uint8_t *)text, (size_t)Moonbit_array_length(text));
+  gl_tell(json, (const uint8_t *)text, (size_t)(text_len > 0 ? text_len : 0));
 }
 
 void gl_post_ready(void) { gl_tell("{\"do\":\"ready\"}", NULL, 0); }
 
-// The pointer on the screen: "x,y" (pixels).
-moonbit_bytes_t gl_cursor(void) {
-  POINT p;
+char *gl_cursor(void) {
+  POINT p = {0, 0};
   GetCursorPos(&p);
   char s[48];
   snprintf(s, sizeof s, "%ld,%ld", p.x, p.y);

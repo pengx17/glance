@@ -4,7 +4,7 @@ Windows 上的划词翻译：在任意程序里选中文字，按 **Ctrl+Alt+T**
 
 ![在 Chrome 里选中英文，按 Ctrl+Alt+T](docs/popup.png)
 
-技术路线沿用 PinShot（[motion-space/pinshot](https://github.com/motion-space/pinshot)）：界面和逻辑用 MoonBit 写在 mbui（still.fail 的 `libs/mbui`）上，系统相关的部分是一层很薄的 Win32 原生代码；目录也按 PinShot 的 `app/`、`scripts/`、`packaging/` 分层。
+技术路线基于 [AFK-surf/pion](https://github.com/AFK-surf/pion) + [AFK-surf/invar](https://github.com/AFK-surf/invar) + [AFK-surf/pion-packages](https://github.com/AFK-surf/pion-packages)：界面和逻辑用纯 Pion 写在 Invar 上，系统相关的部分是一层薄 Win32 原生代码（`native/`），零本地框架补丁（透明子窗口和 1024² 图集均调用 Invar 上游宿主 API）。
 
 ## 用法
 
@@ -123,14 +123,14 @@ key 只用在发往该服务的 HTTPS 请求头里：不写日志、不进缓存
 
 ## 构建
 
-需要：Windows 10/11 x64、Visual Studio 2022（C++ 桌面开发）、Git for Windows、MoonBit 工具链（`moon`，已在 0.1.20261117 上验证）。
+需要：Windows 10/11 x64、Visual Studio 2022（C++ 桌面开发）、`clang`/`clang++`（支持 `--target=x86_64-pc-windows-msvc`）、Pion 编译器（`pionc`，通过 `PIONC` 环境变量或 `PATH`），以及 `pion.toml` 引用的 `AFK-surf/invar`（Windows 宿主已放好 WebView2 SDK）和 `AFK-surf/pion-packages`。
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -Configuration Release   # out\Release\glance.exe
 powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -Configuration Debug     # out\Debug\glance.exe
 ```
 
-`scripts/fetch-stillfail.sh` 只拉取 still.fail 仓库里 `stillfail.lock` 指定提交的 `libs/mbui` 目录到 `deps/`（不需要 still.fail 的其他部分）。mbui 的 Windows 宿主编译时要用 WebView2 SDK 的头文件：设置 `MBUI_WEBVIEW2_FROM` 指向本机已有的一份可以免下载，否则会从 NuGet 拉一次。构建产物和依赖都在 `out/`、`deps/`，不进 git。
+不再需要本地 `patches/` 补丁：透明无边框子窗口（`mb_app_next_clear`）和紧凑字形图集（`mb_render_set_atlas_size(1024)`）均已上游到 `AFK-surf/invar`。构建产物在 `out/`，不进 git。
 
 ### 自检
 
@@ -159,28 +159,29 @@ out\Release\glance.exe --smoke deepseek "Hello, world"  # 指定服务
 ## 代码结构
 
 ```
-app/                 MoonBit + 原生层（构建时作为 mbui 旁边的一个模块）
-  main.mbt           启动、托盘菜单、取词→翻译→显示的流程
-  popup.mbt          弹出卡片（mbui 视图树）和定位计算
-  translate.mbt      各翻译服务的请求构造与响应解析（纯函数）
-  config.mbt         配置文件、快捷键解析
-  cache.mbt          本地缓存（LRU）
-  selftest.mbt       --selftest / --smoke
-  platform.mbt       原生调用声明
+pion.toml            Pion 包清单（依赖 invar 与 pion-packages/json，声明 [link.windows]）
+src/                 纯 Pion 界面与逻辑
+  main.pion          启动、托盘菜单、取词→翻译→显示的流程
+  popup.pion         弹出卡片（Invar 视图树）和定位计算
+  markdown.pion      HTML → Markdown 与 Markdown 分块解析
+  translate.pion     各翻译服务的请求构造与响应解析（纯函数）
+  config.pion        配置文件、快捷键解析
+  cache.pion         本地缓存（LRU）
+  selftest.pion      --selftest / --smoke
+  platform.pion      Win32 C FFI 包装与 UTF-8 / JSON 辅助
+native/              薄 Win32 原生层（无 MoonBit 运行时依赖）
   platform_win.c     单实例、托盘、全局快捷键、弹窗窗口样式与位置、关闭用的低级钩子、文件、日志、开机自启
   grab_win.cpp       取词：UI Automation，回退到 Ctrl+C + 剪贴板还原
   http_win.c         WinHTTP 请求（后台线程）
 assets/              图标（scripts/make-icon.ps1 生成）与资源脚本
-scripts/             build / install / uninstall / fetch-stillfail / make-icon
+scripts/             build / install / uninstall / make-icon
 packaging/           pack-portable.ps1（便携 zip）
-patches/             对 mbui 的补丁（拉取依赖时自动打上）：字形图集 4096² → 1024²（显存少约 60 MB）；
-                     可透明的子窗口（无系统边框、无重定向位图、底色透明），系统的毛玻璃才透得出来
-tools/               开发用：drive.ps1（真机端到端测试），stream-test.ps1（流式显示录屏：本地模拟服务或 DeepSeek），sync-build.ps1 / build-check.ps1（从同步目录拷到本仓库再构建、跑自检）
+tools/               开发用：drive.ps1（真机端到端测试），stream-test.ps1（流式显示录屏）
 ```
 
 ## 资源占用
 
-开发机（i9-14900K、RTX 5080、4K 150% 缩放）上常驻、弹过几次卡片之后：工作集约 100 MB，私有内存约 100 MB，独占显存约 35 MB，空闲 10 秒 CPU 0 ms。显存大头是 mbui 的 D3D11 渲染器（交换链和着色器）；字形图集已经按 PinShot 的做法从 4096² 缩到 1024²（`patches/mbui-atlas-1024.patch`，缩之前显存约 95 MB）。
+开发机（i9-14900K、RTX 5080、4K 150% 缩放）上常驻、弹过几次卡片之后：工作集约 100 MB，私有内存约 100 MB，独占显存约 35 MB，空闲 10 秒 CPU 0 ms。显存大头是 Invar 的 D3D11 渲染器（交换链和着色器）；字形图集在启动时通过 `mb_render_set_atlas_size(1024)` 从 4096² 缩到 1024²（显存少约 60 MB）。
 
 ## 已知限制
 
