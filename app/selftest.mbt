@@ -84,6 +84,16 @@ fn selftest() -> Int {
   check("html to markdown: entities, scripts left out", ent == "a & b c 中<", got=ent)
   let loose = html_to_md("<ul><li><p>a</p></li><li><p>b</p></li></ul>")
   check("html to markdown: an item's paragraph on its line", loose == "- a\n\n- b", got=loose)
+  let x_html = "<div><span>Theo Files Update:\n\nHe’s a   psychopath.\n\nGo ahead.</span></div>"
+  let x_plain = "Theo Files Update:\r\n\r\n He’s a   psychopath.\r\n\r\n\r\nGo ahead. "
+  let x_words = shaped_words(html_to_md(x_html), x_plain)
+  check(
+    "pre-wrap page: paragraphs kept from the plain words, tidied",
+    x_words == "Theo Files Update:\n\nHe’s a psychopath.\n\nGo ahead.",
+    got=x_words,
+  )
+  check("shaped markdown kept over plain words", shaped_words(gh_md, "a\nb\nc\nd\ne\nf\ng") == gh_md)
+  check("no markdown: plain words as they are", shaped_words("", "  x\n    y") == "  x\n    y")
   let bs = md_blocks("Intro:\n\n- one `code`\n  more\n- **two**\n\n1. x\n```\nk = 1\n```")
   check(
     "markdown blocks: kinds and marks",

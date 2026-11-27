@@ -399,6 +399,85 @@ fn md_tidy(s : String) -> String {
   sb.to_string()
 }
 
+///|
+/// What a selection is sent as: its Markdown where that keeps its lines, else its words as copied, tidied. A page
+/// whose lines are kept by its style (white-space: pre-wrap, as X's posts are) copies them as bare line ends in its
+/// HTML, which a browser would show as blanks: there the words copied as plain text keep the paragraphs the Markdown
+/// lost. Markdown with more shape than paragraphs (lists, headings, code) is kept as it is.
+fn shaped_words(md : String, plain : String) -> String {
+  if clean_text(md) == "" {
+    return plain
+  }
+  let flat = plain_tidy(plain)
+  if line_count(flat) > line_count(md) && !md_shaped(md) {
+    flat
+  } else {
+    md
+  }
+}
+
+///|
+/// Words copied as plain text tidied to read well: each line's blanks at its ends gone and runs of blanks within it
+/// one, no more than one empty line together, none at either end.
+fn plain_tidy(s : String) -> String {
+  let sb = StringBuilder()
+  for c in s.replace_all(old="\r\n", new="\n").replace_all(old="\r", new="\n") {
+    let b = c == ' ' || c == '\t' || c == '\u{a0}' || c == '\u{3000}'
+    sb.write_char(if b { ' ' } else { c })
+  }
+  let out = StringBuilder()
+  for line in sb.to_string().split("\n") {
+    let mut blank = false
+    for c in line.trim(chars=" ") {
+      if c == ' ' {
+        blank = true
+      } else {
+        if blank {
+          out.write_char(' ')
+          blank = false
+        }
+        out.write_char(c)
+      }
+    }
+    out.write_char('\n')
+  }
+  md_tidy(out.to_string())
+}
+
+///|
+fn line_count(s : String) -> Int {
+  let mut n = 0
+  for line in s.split("\n") {
+    if line.trim(chars=" \t") != "" {
+      n = n + 1
+    }
+  }
+  n
+}
+
+///|
+/// Whether Markdown `md` has more shape than paragraphs: a list, a heading, a quote, code.
+fn md_shaped(md : String) -> Bool {
+  if md.contains("`") {
+    return true
+  }
+  for line in md.split("\n") {
+    let l = line.trim_start(chars=" ").to_owned()
+    if l.has_prefix("- ") || l.has_prefix("#") || l.has_prefix("> ") {
+      return true
+    }
+    let cs = l.to_array()
+    let mut k = 0
+    while k < cs.length() && cs[k].is_ascii_digit() {
+      k = k + 1
+    }
+    if k > 0 && k + 1 < cs.length() && cs[k] == '.' && cs[k + 1] == ' ' {
+      return true
+    }
+  }
+  false
+}
+
 // ---- Markdown in, blocks out ----
 
 ///|

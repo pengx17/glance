@@ -240,7 +240,7 @@ fn grabbed(o : Map[String, Json], bytes : Bytes?) -> Unit {
   }
   // (its shape kept as Markdown where it came as HTML: its lists, headings, code)
   let md = if html == "" { "" } else { html_to_md(html_fragment(html)) }
-  let words = if clean_text(md) != "" { md } else { plain }
+  let words = shaped_words(md, plain)
   log(
     "grab \{id}: \{how} \{why} in \{jtext(o, "app", "?")} (\{jtext(o, "cls", "?")}), uia \{jint(o, "uia", 0)}, \{jint(o, "ms", 0)} ms, \{char_count(plain)} chars" +
     (if html == "" { "" } else { ", html \{hlen} bytes as markdown \{char_count(md)} chars" }),
