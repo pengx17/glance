@@ -99,3 +99,7 @@ out\Release\glance.exe --smoke deepseek "Hello, world"   # 真实请求一次
 - 在 VS Code 里什么都没选时，Ctrl+C 会复制当前整行，所以翻译的就是这一行。
 - 默认的 Google 接口不是官方 API，可能会被限流。要稳定的话，请用 DeepSeek 或 OpenAI。
 - exe 没有代码签名，第一次运行时 SmartScreen 可能会提示；也没有自动更新。
+
+## 许可证
+
+[MIT](LICENSE)

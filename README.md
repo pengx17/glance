@@ -99,3 +99,7 @@ The UI is written in Pion on [Invar](https://github.com/AFK-surf/invar); the Win
 - With nothing selected, VS Code copies the current line, so that line is what gets translated.
 - The default Google endpoint is unofficial and can be rate-limited. For reliable translation, use DeepSeek or OpenAI.
 - The exe isn't code-signed, so SmartScreen may warn on first run. There are no automatic updates.
+
+## License
+
+[MIT](LICENSE)
