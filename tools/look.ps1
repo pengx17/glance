@@ -5,7 +5,10 @@ param(
   [string]$Phase = "all",
   [string]$Provider = "deepseek",
   [int]$FilmMs = 4500,
-  [switch]$Force
+  [switch]$Force,
+  # (its windows kept off the screens and photographed with PrintWindow: nothing shows, so no one need be away; the
+  # popup's acrylic, the system's, is not in such a photograph)
+  [switch]$Offscreen
 )
 # A test run of the build beside the person's own Glance (GLANCE_TEST_ID: its own name, no icon, no shortcut; its own
 # settings in GLANCE_DATA_DIR), looked at without touching the keyboard or the mouse: the popup brought up by
@@ -46,7 +49,7 @@ public static class L {
 [void][L]::SetProcessDPIAware()
 [void][L]::SetThreadDpiAwarenessContext([IntPtr](-4))
 function Log([string]$s) { "{0:HH:mm:ss.fff} {1}" -f (Get-Date), $s }
-if (-not $Force) {
+if (-not $Force -and -not $Offscreen) {
   $idle = [L]::IdleMs()
   if ($idle -lt 30000) { throw "someone is using this machine (last input $idle ms ago): not looking now" }
   Log "no one at this machine for $([int]($idle / 1000)) s"
@@ -60,6 +63,7 @@ Remove-Item "$data\glance.log" -ErrorAction SilentlyContinue
 "@ | Set-Content -Encoding UTF8 "$data\config.json"
 $env:GLANCE_TEST_ID = "look"
 $env:GLANCE_DATA_DIR = $data
+if ($Offscreen) { $env:GLANCE_TEST_OFFSCREEN = "1" }
 
 function Start-Test([string[]]$argv) {
   if ($argv) { $p = Start-Process $Build -ArgumentList $argv -PassThru } else { $p = Start-Process $Build -PassThru }
@@ -106,13 +110,38 @@ try {
     $area.Left = $pt.X - 120; $area.Top = $pt.Y - 40; $area.Right = $pt.X + 720; $area.Bottom = $pt.Y + 720
     $t = [Diagnostics.Stopwatch]::StartNew()
     & $Build --text $words
+    if ($Offscreen) {
+      $i = 0
+      $times = @()
+      $pop = [IntPtr]::Zero
+      while ($t.ElapsedMilliseconds -lt $FilmMs) {
+        if ($pop -eq [IntPtr]::Zero) {
+          foreach ($h in [L]::Of([uint32]$p.Id)) {
+            $r = New-Object L+RECT; [void][L]::GetWindowRect($h, [ref]$r)
+            if ($r.Left -le -31000 -and ($r.Right - $r.Left) -gt 100 -and ($r.Bottom - $r.Top) -lt 1400 -and ($r.Right - $r.Left) -lt 600) { $pop = $h }
+          }
+        }
+        if ($pop -ne [IntPtr]::Zero) {
+          Shot-Window ("film-{0:D3}.png" -f $i) $pop | Out-Null
+          $times += $t.ElapsedMilliseconds
+          $i++
+        }
+        Start-Sleep -Milliseconds 60
+      }
+      $times -join "`n" | Set-Content -Encoding ASCII (Join-Path $Out "film-times.txt")
+      Log "film (off the screens): $i frames"
+      if ($pop -ne [IntPtr]::Zero) { Shot-Window "popup.png" $pop }
+      Stop-Test $p
+      $t = $null
+    }
     $i = 0
     $times = @()
-    while ($t.ElapsedMilliseconds -lt $FilmMs) {
+    while ($t -and $t.ElapsedMilliseconds -lt $FilmMs) {
       Shot-Screen ("film-{0:D3}.png" -f $i) $area | Out-Null
       $times += $t.ElapsedMilliseconds
       $i++
     }
+    if ($t) {
     $times -join "`n" | Set-Content -Encoding ASCII (Join-Path $Out "film-times.txt")
     Log "film: $i frames"
     foreach ($h in [L]::Of([uint32]$p.Id)) {
@@ -125,6 +154,7 @@ try {
       }
     }
     Stop-Test $p
+    }
   }
   if ($Phase -in "settings", "all") {
     for ($tab = 0; $tab -lt 4; $tab++) {
@@ -133,8 +163,9 @@ try {
       Start-Sleep -Milliseconds 800
       $found = $false
       foreach ($h in [L]::Of([uint32]$p.Id)) {
-        $title = [L]::Title($h)
-        if ($title -like "*设置*") { Shot-Window "settings-$tab.png" $h; $found = $true }
+        $r = New-Object L+RECT; [void][L]::GetWindowRect($h, [ref]$r)
+        Log ("window {0} '{1}' {2},{3} {4}x{5}" -f $h, [L]::Title($h), $r.Left, $r.Top, ($r.Right - $r.Left), ($r.Bottom - $r.Top))
+        if (($r.Right - $r.Left) -gt 600 -and ($r.Bottom - $r.Top) -gt 400) { Shot-Window "settings-$tab.png" $h; $found = $true }
       }
       if (-not $found) { Log "settings window not found (tab $tab)" }
       Stop-Test $p
@@ -144,6 +175,7 @@ try {
 } finally {
   Remove-Item Env:GLANCE_TEST_ID -ErrorAction SilentlyContinue
   Remove-Item Env:GLANCE_DATA_DIR -ErrorAction SilentlyContinue
+  Remove-Item Env:GLANCE_TEST_OFFSCREEN -ErrorAction SilentlyContinue
   Get-Process glance -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq (Resolve-Path $Build).Path } | ForEach-Object { Stop-Process -Id $_.Id -Force }
   "--- test run's log"
   Get-Content (Join-Path $data "glance.log") -ErrorAction SilentlyContinue | Select-Object -Last 40

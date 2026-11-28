@@ -109,6 +109,16 @@ static const wchar_t *test_id(void) {
   return id;
 }
 
+// A test run's windows kept off the screens (GLANCE_TEST_OFFSCREEN): drawn, photographed with PrintWindow, never seen.
+static int test_offscreen(void) {
+  static int v = -1;
+  if (v < 0) {
+    wchar_t b[8];
+    v = *test_id() && GetEnvironmentVariableW(L"GLANCE_TEST_OFFSCREEN", b, 8) > 0 ? 1 : 0;
+  }
+  return v;
+}
+
 static const wchar_t *gl_class(void) {
   static wchar_t c[64];
   if (!c[0]) _snwprintf(c, 63, *test_id() ? L"Glance.Tray.%ls" : L"Glance.Tray", test_id());
@@ -682,6 +692,10 @@ moonbit_bytes_t gl_monitor_at(int32_t x, int32_t y) {
 void gl_popup_place(int32_t x, int32_t y, int32_t w, int32_t h, int32_t l, int32_t t, int32_t r, int32_t b) {
   HWND hw = popup_hwnd();
   if (!hw) return;
+  if (test_offscreen()) {
+    x = -32000;
+    y = -32000;
+  }
   int was = popup_up && !popup_leaving;
   popup_leaving = 0;
   if (tray_hwnd) KillTimer(tray_hwnd, GL_HIDE_TIMER);
@@ -1066,6 +1080,7 @@ void gl_window_center(int32_t wid, int32_t w, int32_t h) {
   if (wh > a.bottom - a.top - 24) wh = a.bottom - a.top - 24;
   int x = a.left + ((a.right - a.left) - ww) / 2, y = a.top + ((a.bottom - a.top) - wh) / 2;
   if (*test_id()) {
+    if (test_offscreen()) x = y = -32000;
     SetWindowPos(hw, NULL, x, y, ww, wh, SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
     return;
   }
