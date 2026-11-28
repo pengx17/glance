@@ -6,13 +6,10 @@
 
 // ---- HTML in, Markdown out ----
 
-///|
-/// The fragment of what a program copied as HTML (the clipboard's "HTML Format": a header, then a document marking
-/// its fragment with <!--StartFragment--> and <!--EndFragment-->); "" where there is none.
 fn html_fragment(html : String) -> String {
-  let cs = html.to_array()
-  let open = "<!--StartFragment-->".to_array()
-  let close = "<!--EndFragment-->".to_array()
+  let cs = chars(html)
+  let open = chars("<!--StartFragment-->")
+  let close = chars("<!--EndFragment-->")
   let from = match find_chars(cs, open, 0) {
     Some(i) => i + open.length()
     None => return ""
@@ -21,16 +18,14 @@ fn html_fragment(html : String) -> String {
     Some(j) => j
     None => cs.length()
   }
-  let sb = StringBuilder()
+  let sb = StringBuilder::new()
   for i in from..<upto {
     sb.write_char(cs[i])
   }
   sb.to_string()
 }
 
-///|
-/// Where `w` is first in `cs` at or after `from`.
-fn find_chars(cs : Array[Char], w : Array[Char], from : Int) -> Int? {
+fn find_chars(cs : Array[Char], w : Array[Char], from : Int) -> Option[Int] {
   let n = cs.length() - w.length()
   for i in from..=n {
     let mut same = true
@@ -47,10 +42,7 @@ fn find_chars(cs : Array[Char], w : Array[Char], from : Int) -> Int? {
   None
 }
 
-///|
-/// Markdown being written from HTML: what is written, how many line ends it ends with, a blank waiting to be written
-/// before the next word, the lists it is in (numbered or not, the count so far), what it is inside of.
-priv struct MdOut {
+struct MdOut {
   out : StringBuilder
   mut ends : Int
   mut started : Bool
@@ -63,10 +55,9 @@ priv struct MdOut {
   mut marked : Bool
 }
 
-///|
 fn MdOut::new() -> MdOut {
-  {
-    out: StringBuilder(),
+  MdOut::{
+    out: StringBuilder::new(),
     ends: 0,
     started: false,
     blank: false,
@@ -79,8 +70,6 @@ fn MdOut::new() -> MdOut {
   }
 }
 
-///|
-/// At least `n` line ends before what comes next (none at the very start).
 fn MdOut::block(self : MdOut, n : Int) -> Unit {
   self.blank = false
   // (an item's mark just written: what it holds begins on its line, a paragraph in it or not)
@@ -93,8 +82,6 @@ fn MdOut::block(self : MdOut, n : Int) -> Unit {
   }
 }
 
-///|
-/// Words (or marks) written where a line has begun: inside a list, a line begun anew is indented under its item's words.
 fn MdOut::put(self : MdOut, s : String) -> Unit {
   if self.ends > 0 && self.lists.length() > 0 {
     for _ in 0..<self.lists.length() {
@@ -107,7 +94,6 @@ fn MdOut::put(self : MdOut, s : String) -> Unit {
   self.marked = false
 }
 
-///|
 fn MdOut::text(self : MdOut, c : Char) -> Unit {
   if self.skip > 0 {
     return
@@ -131,8 +117,6 @@ fn MdOut::text(self : MdOut, c : Char) -> Unit {
   self.put(c.to_string())
 }
 
-///|
-/// A mark within a line (`code`'s, **'s): the blank before it kept.
 fn MdOut::mark(self : MdOut, m : String) -> Unit {
   if self.skip > 0 || self.pre > 0 {
     return
@@ -144,20 +128,18 @@ fn MdOut::mark(self : MdOut, m : String) -> Unit {
   self.put(m)
 }
 
-///|
 fn MdOut::tag(self : MdOut, name : String, closing : Bool) -> Unit {
   match name {
     "script" | "style" | "head" | "title" | "noscript" | "template" | "svg" =>
       self.skip = if closing { if self.skip > 0 { self.skip - 1 } else { 0 } } else { self.skip + 1 }
     _ if self.skip > 0 => ()
     "p" | "blockquote" | "table" => self.block(2)
-    "div" | "section" | "article" | "header" | "footer" | "main" | "aside" | "nav" | "figure" | "figcaption" | "dl"
-    | "dt" | "dd" | "address" | "details" | "summary" | "form" | "fieldset" => self.block(1)
+    "div" | "section" | "article" | "header" | "footer" | "main" | "aside" | "nav" | "figure" | "figcaption" | "dl" | "dt" | "dd" | "address" | "details" | "summary" | "form" | "fieldset" => self.block(1)
     "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
       self.block(2)
       if !closing {
         let level = name.code_unit_at(1).to_int() - 0x30
-        let sb = StringBuilder()
+        let sb = StringBuilder::new()
         for _ in 0..<level {
           sb.write_char('#')
         }
@@ -183,7 +165,7 @@ fn MdOut::tag(self : MdOut, name : String, closing : Bool) -> Unit {
         if depth > 0 {
           self.lists[depth - 1] = (ordered, n + 1)
         }
-        let sb = StringBuilder()
+        let sb = StringBuilder::new()
         for _ in 1..<depth {
           sb.write_string("  ")
         }
@@ -245,12 +227,8 @@ fn MdOut::tag(self : MdOut, name : String, closing : Bool) -> Unit {
   }
 }
 
-///|
-/// Markdown of the HTML `html` (a fragment as copied): its paragraphs, headings, lists (nested, numbered or not), code
-/// (blocks and inline), bold, and tables' rows a line each; links as their words, pictures and scripts left out, its
-/// blanks as a browser shows them.
 fn html_to_md(html : String) -> String {
-  let cs = html.to_array()
+  let cs = chars(html)
   let md = MdOut::new()
   let n = cs.length()
   let mut i = 0
@@ -259,7 +237,7 @@ fn html_to_md(html : String) -> String {
     if c == '<' {
       if i + 3 < n && cs[i + 1] == '!' && cs[i + 2] == '-' && cs[i + 3] == '-' {
         // (a comment, to its end)
-        i = match find_chars(cs, "-->".to_array(), i + 4) {
+        i = match find_chars(cs, chars("-->"), i + 4) {
           Some(j) => j + 3
           None => n
         }
@@ -282,9 +260,9 @@ fn html_to_md(html : String) -> String {
       if closing {
         k = k + 1
       }
-      let name = StringBuilder()
-      while k < j && (cs[k].is_ascii_alphabetic() || cs[k].is_ascii_digit()) {
-        name.write_char(cs[k].to_ascii_lowercase())
+      let name = StringBuilder::new()
+      while k < j && (mbt_compat::char_is_ascii_alphabetic(cs[k]) || mbt_compat::char_is_ascii_digit(cs[k])) {
+        name.write_char(mbt_compat::char_to_ascii_lowercase(cs[k]))
         k = k + 1
       }
       md.tag(name.to_string(), closing)
@@ -301,8 +279,6 @@ fn html_to_md(html : String) -> String {
   md_tidy(md.out.to_string())
 }
 
-///|
-/// The character an entity at `cs[i]` ('&') stands for, and where what follows it begins; a lone '&' as itself.
 fn entity_at(cs : Array[Char], i : Int) -> (Char, Int) {
   let n = cs.length()
   let mut j = i + 1
@@ -312,7 +288,7 @@ fn entity_at(cs : Array[Char], i : Int) -> (Char, Int) {
   if j >= n || cs[j] != ';' {
     return ('&', i + 1)
   }
-  let sb = StringBuilder()
+  let sb = StringBuilder::new()
   for k in (i + 1)..<j {
     sb.write_char(cs[k])
   }
@@ -377,14 +353,12 @@ fn entity_at(cs : Array[Char], i : Int) -> (Char, Int) {
   }
 }
 
-///|
-/// Markdown tidied: each line's blanks at its end gone, no more than one empty line together, none at either end.
 fn md_tidy(s : String) -> String {
-  let sb = StringBuilder()
+  let sb = StringBuilder::new()
   let mut empties = 0
   let mut any = false
   for line in s.split("\n") {
-    let l = line.trim_end(chars=" \t").to_owned()
+    let l = mbt_compat::str_trim_end(line, chars=" \t")
     if l == "" {
       empties = empties + 1
       continue
@@ -399,11 +373,6 @@ fn md_tidy(s : String) -> String {
   sb.to_string()
 }
 
-///|
-/// What a selection is sent as: its Markdown where that keeps its lines, else its words as copied, tidied. A page
-/// whose lines are kept by its style (white-space: pre-wrap, as X's posts are) copies them as bare line ends in its
-/// HTML, which a browser would show as blanks: there the words copied as plain text keep the paragraphs the Markdown
-/// lost. Markdown with more shape than paragraphs (lists, headings, code) is kept as it is.
 fn shaped_words(md : String, plain : String) -> String {
   if clean_text(md) == "" {
     return plain
@@ -416,19 +385,16 @@ fn shaped_words(md : String, plain : String) -> String {
   }
 }
 
-///|
-/// Words copied as plain text tidied to read well: each line's blanks at its ends gone and runs of blanks within it
-/// one, no more than one empty line together, none at either end.
 fn plain_tidy(s : String) -> String {
-  let sb = StringBuilder()
-  for c in s.replace_all(old="\r\n", new="\n").replace_all(old="\r", new="\n") {
+  let sb = StringBuilder::new()
+  for c in chars(s.replace("\r\n", "\n").replace("\r", "\n")) {
     let b = c == ' ' || c == '\t' || c == '\u{a0}' || c == '\u{3000}'
     sb.write_char(if b { ' ' } else { c })
   }
-  let out = StringBuilder()
+  let out = StringBuilder::new()
   for line in sb.to_string().split("\n") {
     let mut blank = false
-    for c in line.trim(chars=" ") {
+    for c in chars(trim_chars(line, " ")) {
       if c == ' ' {
         blank = true
       } else {
@@ -444,31 +410,28 @@ fn plain_tidy(s : String) -> String {
   md_tidy(out.to_string())
 }
 
-///|
 fn line_count(s : String) -> Int {
   let mut n = 0
   for line in s.split("\n") {
-    if line.trim(chars=" \t") != "" {
+    if trim_chars(line, " \t") != "" {
       n = n + 1
     }
   }
   n
 }
 
-///|
-/// Whether Markdown `md` has more shape than paragraphs: a list, a heading, a quote, code.
 fn md_shaped(md : String) -> Bool {
   if md.contains("`") {
     return true
   }
   for line in md.split("\n") {
-    let l = line.trim_start(chars=" ").to_owned()
-    if l.has_prefix("- ") || l.has_prefix("#") || l.has_prefix("> ") {
+    let l = mbt_compat::str_trim_start(line, chars=" ")
+    if l.starts_with("- ") || l.starts_with("#") || l.starts_with("> ") {
       return true
     }
-    let cs = l.to_array()
+    let cs = chars(l)
     let mut k = 0
-    while k < cs.length() && cs[k].is_ascii_digit() {
+    while k < cs.length() && mbt_compat::char_is_ascii_digit(cs[k]) {
       k = k + 1
     }
     if k > 0 && k + 1 < cs.length() && cs[k] == '.' && cs[k + 1] == ' ' {
@@ -480,37 +443,24 @@ fn md_shaped(md : String) -> Bool {
 
 // ---- Markdown in, blocks out ----
 
-///|
-/// A stretch of a block's words in one style (0 plain, 1 code, 2 bold), and where its first character is in the text
-/// (the rest follow it there one by one).
-#derive(Eq, Debug)
-struct MdSeg {
-  text : String
-  style : Int
-  src : Int
+#derive(Eq)
+pub struct MdSeg {
+  priv text : String
+  priv style : Int
+  priv src : Int
 }
 
-///|
-/// A block of the translation as the popup lays it out: what it is (0 a paragraph, 1 a list item, 2 a heading, 3 a
-/// code block, 4 a quote), how deep (a list item's nesting), its mark (a list item's: "•", "1."), where its first
-/// character is in the text (it shows once that does), and its words.
-#derive(Eq, Debug)
-struct MdBlock {
-  kind : Int
-  level : Int
-  mark : String
-  first : Int
-  segs : Array[MdSeg]
+#derive(Eq)
+pub struct MdBlock {
+  priv kind : Int
+  priv level : Int
+  priv mark : String
+  priv first : Int
+  priv segs : Array[MdSeg]
 }
 
-///|
-/// The blocks of Markdown `text`: lines read one by one, a blank line ending a paragraph or an item, a fence (```)
-/// opening and closing a code block, "#"s a heading, "- ", "* ", "+ " or "1. " an item (its depth by its indent: two
-/// blanks a level), "> " a quote; a line under a paragraph or an item, indented or not, its next line within it. Within
-/// a block `code` and **bold**: one left open (its close still to come, as a model's answer comes) runs to the block's
-/// end.
 fn md_blocks(text : String) -> Array[MdBlock] {
-  let cs = text.to_array()
+  let cs = chars(text)
   let n = cs.length()
   let blocks : Array[MdBlock] = []
   let mut fence = false
@@ -536,17 +486,17 @@ fn md_blocks(text : String) -> Array[MdBlock] {
       } else {
         let b = blocks[blocks.length() - 1]
         if b.segs.length() > 0 {
-          b.segs.push({ text: "\n", style: 1, src: i - 1 })
+          b.segs.push(MdSeg::{ text: "\n", style: 1, src: i - 1 })
         }
         // (its indent kept: it is code)
         if e > i {
-          b.segs.push({ text: chars_text(cs, i, e), style: 1, src: i })
+          b.segs.push(MdSeg::{ text: chars_text(cs, i, e), style: 1, src: i })
         }
       }
     } else if s == e {
       open = false
     } else if is_fence {
-      blocks.push({ kind: 3, level: 0, mark: "", first: s, segs: [] })
+      blocks.push(MdBlock::{ kind: 3, level: 0, mark: "", first: s, segs: [] })
       fence = true
       open = true
     } else {
@@ -558,13 +508,13 @@ fn md_blocks(text : String) -> Array[MdBlock] {
       let heading = h >= 1 && h <= 6 && s + h < e && cs[s + h] == ' '
       let bullet = e - s >= 2 && (cs[s] == '-' || cs[s] == '*' || cs[s] == '+') && cs[s + 1] == ' '
       let mut d = 0
-      while s + d < e && cs[s + d].is_ascii_digit() && d < 4 {
+      while s + d < e && mbt_compat::char_is_ascii_digit(cs[s + d]) && d < 4 {
         d = d + 1
       }
       let numbered = d >= 1 && s + d + 1 < e && (cs[s + d] == '.' || cs[s + d] == ')') && cs[s + d + 1] == ' '
       let quote = cs[s] == '>'
       if heading {
-        blocks.push({ kind: 2, level: h, mark: "", first: s + h + 1, segs: md_inline(cs, s + h + 1, e) })
+        blocks.push(MdBlock::{ kind: 2, level: h, mark: "", first: s + h + 1, segs: md_inline(cs, s + h + 1, e) })
         open = false
       } else if bullet || numbered {
         let level = ind / 2
@@ -578,29 +528,29 @@ fn md_blocks(text : String) -> Array[MdBlock] {
           }
         }
         let from = if numbered { s + d + 2 } else { s + 2 }
-        blocks.push({ kind: 1, level, mark, first: s, segs: md_inline(cs, from, e) })
+        blocks.push(MdBlock::{ kind: 1, level: level, mark: mark, first: s, segs: md_inline(cs, from, e) })
         open = true
       } else if quote {
         let from = if s + 1 < e && cs[s + 1] == ' ' { s + 2 } else { s + 1 }
         if open && blocks.length() > 0 && blocks[blocks.length() - 1].kind == 4 {
           let b = blocks[blocks.length() - 1]
-          b.segs.push({ text: "\n", style: 0, src: i - 1 })
+          b.segs.push(MdSeg::{ text: "\n", style: 0, src: i - 1 })
           for g in md_inline(cs, from, e) {
             b.segs.push(g)
           }
         } else {
-          blocks.push({ kind: 4, level: 0, mark: "", first: from, segs: md_inline(cs, from, e) })
+          blocks.push(MdBlock::{ kind: 4, level: 0, mark: "", first: from, segs: md_inline(cs, from, e) })
         }
         open = true
       } else if open && blocks.length() > 0 && blocks[blocks.length() - 1].kind != 2 {
         // (the next line of a paragraph or an item: its line kept)
         let b = blocks[blocks.length() - 1]
-        b.segs.push({ text: "\n", style: 0, src: i - 1 })
+        b.segs.push(MdSeg::{ text: "\n", style: 0, src: i - 1 })
         for g in md_inline(cs, s, e) {
           b.segs.push(g)
         }
       } else {
-        blocks.push({ kind: 0, level: 0, mark: "", first: s, segs: md_inline(cs, s, e) })
+        blocks.push(MdBlock::{ kind: 0, level: 0, mark: "", first: s, segs: md_inline(cs, s, e) })
         open = true
       }
     }
@@ -609,27 +559,24 @@ fn md_blocks(text : String) -> Array[MdBlock] {
   blocks
 }
 
-///|
 fn chars_text(cs : Array[Char], from : Int, upto : Int) -> String {
-  let sb = StringBuilder()
+  let sb = StringBuilder::new()
   for k in from..<upto {
     sb.write_char(cs[k])
   }
   sb.to_string()
 }
 
-///|
-/// The stretches of cs[from, upto) in their styles: `code` and **bold** (their marks not shown), the rest plain.
 fn md_inline(cs : Array[Char], from : Int, upto : Int) -> Array[MdSeg] {
   let out : Array[MdSeg] = []
-  let sb = StringBuilder()
+  let sb = StringBuilder::new()
   let mut start = from
   let mut code = false
   let mut bold = false
   let flush = fn(next : Int) {
     let t = sb.to_string()
     if t != "" {
-      out.push({ text: t, style: if code { 1 } else if bold { 2 } else { 0 }, src: start })
+      out.push(MdSeg::{ text: t, style: if code { 1 } else if bold { 2 } else { 0 }, src: start })
     }
     sb.reset()
     start = next
@@ -646,7 +593,7 @@ fn md_inline(cs : Array[Char], from : Int, upto : Int) -> Array[MdSeg] {
       bold = !bold
       k = k + 2
     } else {
-      if sb.is_empty() {
+      if (sb.length() == 0) {
         start = k
       }
       sb.write_char(c)
@@ -657,13 +604,10 @@ fn md_inline(cs : Array[Char], from : Int, upto : Int) -> Array[MdSeg] {
   out
 }
 
-///|
-/// Markdown `text` as words alone (the words read, shown muted over the translation): marks gone, a list's items each
-/// on a line of its own after a bullet.
 fn md_plain(text : String) -> String {
-  let sb = StringBuilder()
+  let sb = StringBuilder::new()
   for b in md_blocks(text) {
-    if !sb.is_empty() {
+    if !(sb.length() == 0) {
       sb.write_char('\n')
     }
     if b.kind == 1 {

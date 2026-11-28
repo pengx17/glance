@@ -1,0 +1,188 @@
+import "mbt_compat"
+import "signals"
+import "ui"
+import "view"
+
+// origin: cache.mbt:111:1:21:21
+let cache : Cache = Cache::new(300)
+
+// origin: config.mbt:56:1:28:40
+let config : mbt_compat::Ref[Config] = mbt_compat::ref_new(default_config())
+
+// origin: config.mbt:176:1:21:21
+let mod_alt : Int = 1
+
+// origin: config.mbt:179:1:22:22
+let mod_ctrl : Int = 2
+
+// origin: config.mbt:182:1:23:23
+let mod_shift : Int = 4
+
+// origin: config.mbt:185:1:21:21
+let mod_win : Int = 8
+
+// origin: main.mbt:75:1:31:43
+let hotkey_state : mbt_compat::Ref[Int] = mbt_compat::ref_new(0)
+
+// origin: main.mbt:172:1:23:42
+let job : mbt_compat::Ref[Option[Job]] = mbt_compat::ref_new(Option::None)
+
+// origin: main.mbt:175:1:27:39
+let http_seq : mbt_compat::Ref[Int] = mbt_compat::ref_new(0)
+
+// origin: main.mbt:179:1:33:45
+let dismissed_upto : mbt_compat::Ref[Int] = mbt_compat::ref_new(0)
+
+// origin: popup.mbt:23:1:41:41
+let pop_src : signals::Signal[String] = signals::signal("")
+
+// origin: popup.mbt:26:1:42:42
+let pop_meta : signals::Signal[String] = signals::signal("")
+
+// origin: popup.mbt:29:1:42:42
+let pop_note : signals::Signal[String] = signals::signal("")
+
+// origin: popup.mbt:34:1:39:39
+let pop_kind : signals::Signal[Int] = signals::signal(0)
+
+// origin: popup.mbt:38:1:40:40
+let caret_on : signals::Signal[Bool] = signals::signal(true)
+
+// origin: popup.mbt:45:1:32:44
+let rv_to : mbt_compat::Ref[Array[Char]] = mbt_compat::ref_new([])
+
+// origin: popup.mbt:48:1:34:46
+let rv_at : mbt_compat::Ref[Array[Double]] = mbt_compat::ref_new([])
+
+// origin: popup.mbt:52:1:28:40
+let rv_now : mbt_compat::Ref[Double] = mbt_compat::ref_new(0.0)
+
+// origin: popup.mbt:56:1:37:37
+let rv_rev : signals::Signal[Int] = signals::signal(0)
+
+// origin: popup.mbt:60:1:38:38
+let rv_any : signals::Signal[Bool] = signals::signal(false)
+
+// origin: popup.mbt:64:1:39:39
+let rv_done : signals::Signal[Bool] = signals::signal(true)
+
+// origin: popup.mbt:68:1:28:40
+let rv_typed : mbt_compat::Ref[Bool] = mbt_compat::ref_new(false)
+
+// origin: popup.mbt:71:1:28:40
+let rv_ended : mbt_compat::Ref[Bool] = mbt_compat::ref_new(true)
+
+// origin: popup.mbt:75:1:28:40
+let rv_gap : mbt_compat::Ref[Double] = mbt_compat::ref_new(100.0)
+
+// origin: popup.mbt:78:1:32:44
+let rv_came_at : mbt_compat::Ref[Double] = mbt_compat::ref_new(-1.0)
+
+// origin: popup.mbt:83:1:31:43
+let rv_credit : mbt_compat::Ref[Double] = mbt_compat::ref_new(0.0)
+
+// origin: popup.mbt:86:1:32:44
+let rv_step_at : mbt_compat::Ref[Double] = mbt_compat::ref_new(0.0)
+
+// origin: popup.mbt:89:1:31:43
+let rv_stepping : mbt_compat::Ref[Bool] = mbt_compat::ref_new(false)
+
+// origin: popup.mbt:93:1:24:24
+let fade_ms : Double = 220.0
+
+// origin: popup.mbt:96:1:24:24
+let step_ms : Double = 16.0
+
+// origin: popup.mbt:165:1:39:51
+let rv_blocks : mbt_compat::Ref[Array[MdBlock]] = mbt_compat::ref_new([])
+
+// origin: popup.mbt:169:1:25:25
+let blocks_most : Int = 60
+
+// origin: popup.mbt:336:1:42:42
+let pop_copied : signals::Signal[Bool] = signals::signal(false)
+
+// origin: popup.mbt:340:1:30:42
+let pop_full : mbt_compat::Ref[String] = mbt_compat::ref_new("")
+
+// origin: popup.mbt:343:1:35:54
+let pop_card : mbt_compat::Ref[Option[view::View]] = mbt_compat::ref_new(Option::None)
+
+// origin: popup.mbt:346:1:23:23
+let card_w : Double = 320.0
+
+// origin: popup.mbt:350:1:47:47
+let halo : (Double, Double, Double, Double) = (0.0, 0.0, 0.0, 0.0)
+
+// origin: popup.mbt:354:1:24:24
+let ink_main : Int64 = 0xF7F8FAFFL
+
+// origin: popup.mbt:357:1:24:24
+let ink_soft : Int64 = 0xD9DDE4FFL
+
+// origin: popup.mbt:360:1:25:25
+let ink_muted : Int64 = 0xAAB0BBFFL
+
+// origin: popup.mbt:363:1:25:25
+let ink_faint : Int64 = 0x949BA7FFL
+
+// origin: popup.mbt:366:1:24:24
+let ink_warn : Int64 = 0xF2C47CFFL
+
+// origin: popup.mbt:369:1:25:25
+let ink_error : Int64 = 0xFF9E95FFL
+
+// origin: popup.mbt:373:1:46:46
+let pop_anim : signals::Signal[(Int, Int)] = signals::signal((0, 0))
+
+// origin: popup.mbt:383:1:26:38
+let pop_up : mbt_compat::Ref[Bool] = mbt_compat::ref_new(false)
+
+// origin: popup.mbt:387:1:30:42
+let placed_side : mbt_compat::Ref[Int] = mbt_compat::ref_new(1)
+
+// origin: popup.mbt:390:1:30:30
+let theme_kept : ui::Theme = ui::Theme::dark()
+
+// origin: popup.mbt:526:1:25:25
+let src_most : Double = 45.0
+
+// origin: popup.mbt:529:1:43:43
+let card_most : signals::Signal[Double] = signals::signal(440.0)
+
+// origin: popup.mbt:534:1:39:39
+let src_h : signals::Signal[Double] = signals::signal(0.0)
+
+// origin: popup.mbt:537:1:40:40
+let text_h : signals::Signal[Double] = signals::signal(18.0)
+
+// origin: popup.mbt:540:1:36:55
+let src_inner : mbt_compat::Ref[Option[view::View]] = mbt_compat::ref_new(Option::None)
+
+// origin: popup.mbt:543:1:35:54
+let text_box : mbt_compat::Ref[Option[view::View]] = mbt_compat::ref_new(Option::None)
+
+// origin: popup.mbt:546:1:37:56
+let text_inner : mbt_compat::Ref[Option[view::View]] = mbt_compat::ref_new(Option::None)
+
+// origin: popup.mbt:568:1:33:33
+let src_scroll : view::Scroll = view::Scroll::plain()
+
+// origin: popup.mbt:571:1:34:34
+let text_scroll : view::Scroll = view::Scroll::plain()
+
+// origin: popup.mbt:801:1:31:43
+let popup_owned : mbt_compat::Ref[Bool] = mbt_compat::ref_new(false)
+
+// origin: popup.mbt:822:1:35:47
+let placed_at : mbt_compat::Ref[(Int, Int)] = mbt_compat::ref_new((0, 0))
+
+// origin: popup.mbt:825:1:43:55
+let placed_size : mbt_compat::Ref[(Double, Double)] = mbt_compat::ref_new((0.0, 0.0))
+
+// origin: selftest.mbt:7:1:25:37
+let failed : mbt_compat::Ref[Int] = mbt_compat::ref_new(0)
+
+// origin: selftest.mbt:10:1:25:37
+let passed : mbt_compat::Ref[Int] = mbt_compat::ref_new(0)
+

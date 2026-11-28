@@ -1,35 +1,32 @@
+import "mbt_compat"
+
 // The settings: %APPDATA%\Glance\config.json, plain JSON the person edits (the icon's 编辑配置文件) and Glance reads
 // as it starts and as the icon's 重新加载配置 is chosen. A file that is not there is written with the defaults; a
 // setting that is not there, or not of its kind, is its default.
 
-///|
-/// A service of the OpenAI chat-completions kind (OpenAI's own, DeepSeek's, any compatible endpoint): its key read
-/// from the settings (`api_key`) or, better, from the environment variable named `api_key_env`.
-#derive(Eq, Debug)
-struct Llm {
-  base_url : String
-  model : String
-  key_env : String
-  key : String
+#derive(Eq)
+pub struct Llm {
+  priv base_url : String
+  priv model : String
+  priv key_env : String
+  priv key : String
 }
 
-///|
-#derive(Eq, Debug)
-struct Config {
-  hotkey : String
-  provider : String
-  target : String
-  target_alt : String
-  max_chars : Int
-  cache : Bool
-  fallback : String
-  openai : Llm
-  deepseek : Llm
+#derive(Eq)
+pub struct Config {
+  priv hotkey : String
+  priv provider : String
+  priv target : String
+  priv target_alt : String
+  priv max_chars : Int
+  priv cache : Bool
+  priv fallback : String
+  priv openai : Llm
+  priv deepseek : Llm
 }
 
-///|
 fn default_config() -> Config {
-  {
+  Config::{
     hotkey: "Ctrl+Alt+T",
     provider: "google",
     target: "zh-CN",
@@ -37,13 +34,13 @@ fn default_config() -> Config {
     max_chars: 3000,
     cache: true,
     fallback: "mymemory",
-    openai: {
+    openai: Llm::{
       base_url: "https://api.openai.com/v1",
       model: "gpt-4o-mini",
       key_env: "OPENAI_API_KEY",
       key: "",
     },
-    deepseek: {
+    deepseek: Llm::{
       base_url: "https://api.deepseek.com/v1",
       model: "deepseek-flash",
       key_env: "DEEPSEEK_API_KEY",
@@ -52,10 +49,8 @@ fn default_config() -> Config {
   }
 }
 
-///|
-let config : Ref[Config] = Ref(default_config())
+// moved to 00_init_order.pion: config
 
-///|
 fn llm_text(l : Llm, indent : String) -> String {
   "{\n" +
   indent +
@@ -70,8 +65,6 @@ fn llm_text(l : Llm, indent : String) -> String {
   "}"
 }
 
-///|
-/// The settings as the file has them.
 fn config_text(c : Config) -> String {
   "{\n" +
   "  \"hotkey\": \{jq(c.hotkey)},\n" +
@@ -86,12 +79,12 @@ fn config_text(c : Config) -> String {
   "}\n"
 }
 
-///|
-fn llm_of_json(j : Json?, d : Llm) -> Llm {
+fn llm_of_json(j : Option[mbt_compat::MbtJson], d : Llm) -> Llm {
   match j {
-    Some(Object(o)) => {
+    Some(Object(o)) => Llm::{
       base_url: jtext(o, "base_url", d.base_url),
       model: match jtext(o, "model", d.model) {
+        // DeepSeek retired these names (2026-07-24); files written by older Glance still have them
         // DeepSeek retired these names (2026-07-24); files written by older Glance still have them
         "deepseek-chat" | "deepseek-reasoner" => "deepseek-flash"
         m => m
@@ -103,12 +96,9 @@ fn llm_of_json(j : Json?, d : Llm) -> Llm {
   }
 }
 
-///|
-/// The settings in `text`, each missing one its default; Err says why the file cannot be read.
 fn parse_config(text : String) -> Result[Config, String] {
   let d = default_config()
-  // (a BOM, as Notepad may write one)
-  let t = if text.length() > 0 && text.code_unit_at(0).to_int() == 0xFEFF {
+  let t = if text.starts_with("\u{FEFF}") {
     after_first(text)
   } else {
     text
@@ -116,14 +106,14 @@ fn parse_config(text : String) -> Result[Config, String] {
   match json_of(t) {
     Some(Object(o)) => {
       let max = jint(o, "max_chars", d.max_chars)
-      Ok({
+      Ok(Config::{
         hotkey: jtext(o, "hotkey", d.hotkey),
-        provider: jtext(o, "provider", d.provider).trim(chars=" ").to_owned().to_lower(),
+        provider: lower(trim_chars(jtext(o, "provider", d.provider), " ")),
         target: jtext(o, "target", d.target),
         target_alt: jtext(o, "target_when_same", d.target_alt),
         max_chars: if max < 50 { 50 } else if max > 20000 { 20000 } else { max },
         cache: jbool(o, "cache", d.cache),
-        fallback: jtext(o, "fallback", d.fallback).to_lower(),
+        fallback: lower(jtext(o, "fallback", d.fallback)),
         openai: llm_of_json(o.get("openai"), d.openai),
         deepseek: llm_of_json(o.get("deepseek"), d.deepseek),
       })
@@ -132,60 +122,49 @@ fn parse_config(text : String) -> Result[Config, String] {
   }
 }
 
-///|
 fn config_path() -> String {
   data_file("config.json")
 }
 
-///|
-/// The settings read from the file (written with the defaults where there is none): "" read, else what is wrong (the
-/// defaults then in use).
 fn load_config() -> String {
   let path = config_path()
   let raw = text_of(gl_read_file(cstr(path)))
-  if raw.trim(chars=" \t\r\n").to_owned() == "" {
-    config.val = default_config()
+  if trim_chars(raw, " \t\r\n") == "" {
+    config.v = default_config()
     save_config()
     return ""
   }
   match parse_config(raw) {
     Ok(c) => {
-      config.val = c
+      config.v = c
       if raw.contains("\"deepseek-chat\"") || raw.contains("\"deepseek-reasoner\"") {
         save_config()
       }
       ""
     }
     Err(why) => {
-      config.val = default_config()
+      config.v = default_config()
       why
     }
   }
 }
 
-///|
 fn save_config() -> Unit {
-  if gl_write_file(cstr(config_path()), @utf8.encode(config_text(config.val))) != 1 {
+  if gl_write_file(cstr(config_path()), mbt_compat::utf8_encode(config_text(config.v))) != 1 {
     log("config: not written")
   }
 }
 
 // ---- the shortcut ----
 
-///|
-let mod_alt : Int = 1
+// moved to 00_init_order.pion: mod_alt
 
-///|
-let mod_ctrl : Int = 2
+// moved to 00_init_order.pion: mod_ctrl
 
-///|
-let mod_shift : Int = 4
+// moved to 00_init_order.pion: mod_shift
 
-///|
-let mod_win : Int = 8
+// moved to 00_init_order.pion: mod_win
 
-///|
-/// A key's Windows virtual-key code by its name as the settings write it ("t", "f1", "space"…): 0 none.
 fn key_vk(k : String) -> Int {
   if k.length() == 1 {
     let c = k.code_unit_at(0).to_int()
@@ -211,7 +190,7 @@ fn key_vk(k : String) -> Int {
     }
   }
   if k.length() >= 2 && k.length() <= 3 && k.code_unit_at(0).to_int() == 0x66 {
-    let n = @string.parse_int(after_first(k)) catch { _ => 0 }
+    let n = match mbt_compat::str_try_parse_int(after_first(k)) { Ok(n) => n, Err(_) => 0 }
     if n >= 1 && n <= 24 {
       return 0x70 + n - 1
     }
@@ -230,14 +209,11 @@ fn key_vk(k : String) -> Int {
   }
 }
 
-///|
-/// The shortcut the settings name ("Ctrl+Alt+T"): its modifiers and key, None where it names none (a key alone is
-/// taken only where it is a function key).
-fn parse_hotkey(s : String) -> (Int, Int)? {
+fn parse_hotkey(s : String) -> Option[(Int, Int)] {
   let mut mods = 0
   let mut vk = 0
   for part in s.split("+") {
-    let p = part.trim(chars=" \t").to_owned().to_lower()
+    let p = lower(trim_chars(part, " \t"))
     match p {
       "ctrl" | "control" => mods = mods | mod_ctrl
       "alt" => mods = mods | mod_alt
@@ -264,8 +240,6 @@ fn parse_hotkey(s : String) -> (Int, Int)? {
   Some((mods, vk))
 }
 
-///|
-/// A shortcut as it is shown: "Ctrl+Alt+T".
 fn hotkey_text(mods : Int, vk : Int) -> String {
   let parts : Array[String] = []
   if (mods & mod_ctrl) != 0 {
@@ -313,12 +287,10 @@ fn hotkey_text(mods : Int, vk : Int) -> String {
   parts.join("+")
 }
 
-///|
-/// `s` without its first character.
 fn after_first(s : String) -> String {
-  let sb = StringBuilder()
+  let sb = StringBuilder::new()
   let mut first = true
-  for c in s {
+  for c in chars(s) {
     if first {
       first = false
     } else {
@@ -328,9 +300,8 @@ fn after_first(s : String) -> String {
   sb.to_string()
 }
 
-///|
 fn char_text(c : Char) -> String {
-  let sb = StringBuilder()
+  let sb = StringBuilder::new()
   sb.write_char(c)
   sb.to_string()
 }

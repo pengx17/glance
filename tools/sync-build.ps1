@@ -3,21 +3,21 @@ param(
   [switch]$Loose,
   [string]$Dest = "C:\Users\pengx\Documents\GitHub\glance"
 )
-# Development helper: the working copy this runs in (a synced mirror whose path is too long for moon's C output, past
+# Development helper: the working copy this runs in (a synced mirror whose path may be too long for the build's output, past
 # MAX_PATH) copied into the checkout at $Dest, built there, its build log copied back here (out\).
 $ErrorActionPreference = "Stop"
 $src = (Get-Location).Path
 $began = Get-Date
-foreach ($d in "app", "scripts", "assets", "packaging", "patches", "tools") {
+foreach ($d in "src", "native", "scripts", "assets", "packaging", "tools") {
   if (Test-Path "$src\$d") {
     robocopy "$src\$d" "$Dest\$d" /MIR /NJH /NJS /NFL /NDL /NP | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "robocopy $d failed ($LASTEXITCODE)" }
   }
 }
-foreach ($f in "stillfail.lock", ".gitignore", ".gitattributes", "README.md") {
+foreach ($f in "pion.toml", ".gitignore", ".gitattributes", "README.md") {
   if (Test-Path "$src\$f") { Copy-Item -Force "$src\$f" "$Dest\$f" }
 }
-$env:MBUI_WEBVIEW2_FROM = "C:/Users/pengx/Documents/GitHub/pinshot/deps/stillfail/libs/mbui/out/webview2"
+if (-not $env:PIONC) { $env:PIONC = Join-Path (Split-Path -Parent $Dest) "pion\out\pionc_release.exe" }
 $argList = "-NoProfile -ExecutionPolicy Bypass -File `"$Dest\scripts\build.ps1`" -Configuration $Configuration"
 if ($Loose) { $argList += " -Loose" }
 New-Item -ItemType Directory -Force "$Dest\out" | Out-Null

@@ -1,0 +1,21 @@
+[package]
+name = "glance"
+version = "0.2.0"
+license = "MIT"
+
+[dependencies]
+host = { path = "../invar/packages/host" }
+hostapi = { path = "../invar/packages/hostapi" }
+mbt_compat = { path = "../invar/packages/mbt_compat" }
+motion = { path = "../invar/packages/motion" }
+signals = { path = "../invar/packages/signals" }
+text = { path = "../invar/packages/text" }
+ui = { path = "../invar/packages/ui" }
+view = { path = "../invar/packages/view" }
+
+[link.windows]
+c_sources = ["native/platform_win.c", "native/grab_win.cpp", "native/http_win.c"]
+rc_sources = ["assets/glance.rc"]
+cc_flags = ["-O2", "-D_CRT_SECURE_NO_WARNINGS"]
+libs = ["user32", "gdi32", "dwmapi", "shell32", "ole32", "oleaut32", "advapi32", "comctl32", "shcore", "winhttp"]
+flags = ["-mwindows"]

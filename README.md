@@ -37,7 +37,20 @@ powershell -ExecutionPolicy Bypass -File scripts\uninstall.ps1   # add -Purge to
 
 ## Configuration
 
-The interface is in Chinese. Tray menu → **编辑配置文件** (edit config) opens `%APPDATA%\Glance\config.json` in Notepad. After saving, choose **重新加载配置** (reload config).
+The interface is in Chinese. Tray menu → **设置…** (Settings) opens the settings window. Every change applies as soon as you make it; there's nothing to save or reload.
+
+| Tab | What's there |
+| --- | --- |
+| 常规 (General) | Shortcut (click the box and press the new combination), start at login, target language, the language to use when the text is already in the target language, and the maximum length translated |
+| 翻译服务 (Services) | Google, DeepSeek or OpenAI; the MyMemory fallback for Google; and, for DeepSeek and OpenAI, the API key, endpoint (`base_url`) and model. Any OpenAI-compatible service works |
+| 缓存 (Cache) | Turn the local translation cache on or off, and clear it |
+| 高级 (Advanced) | Open `config.json` or the data folder |
+
+**API keys**: type one into the settings, or leave it empty and set an environment variable such as `setx DEEPSEEK_API_KEY "sk-..."`. The settings show which one is in use. Glance reads the variable on every request, so you don't need to restart it.
+
+### config.json (advanced)
+
+All settings live in `%APPDATA%\Glance\config.json`. Tray menu → **编辑配置文件** (edit config) opens it in Notepad; after saving, choose **重新加载配置** (reload config).
 
 ```json
 {
@@ -50,10 +63,9 @@ The interface is in Chinese. Tray menu → **编辑配置文件** (edit config) 
 }
 ```
 
-- `provider` can be `google`, `deepseek` or `openai`. You can also switch it from the tray menu.
-- **API keys**: the best place for a key is an environment variable, such as `setx DEEPSEEK_API_KEY "sk-..."`. Glance reads it on every request, so you don't need to restart it. You can also put a key in `api_key`.
-- `base_url` and `model` can point at any OpenAI-compatible service.
-- Other keys: `max_chars` (default 3000), `cache` (default `true`), and `fallback` (the free service used when Google is rate-limited; set it to `""` to turn it off).
+- `provider` can be `google`, `deepseek` or `openai`.
+- `api_key` holds a key typed into the settings; `api_key_env` names the environment variable read when it's empty.
+- Other keys: `base_url`, `max_chars` (default 3000), `cache` (default `true`), and `fallback` (`"mymemory"`, or `""` for none).
 
 ## How it reads the selection
 
@@ -65,20 +77,21 @@ Password fields are never read. Apps running as administrator can't be read from
 ## Privacy
 
 - Selected text is sent only to the translation service you chose.
-- Translations are cached locally in `%APPDATA%\Glance\cache.json` (up to 300 entries). Set `"cache": false` to turn this off, or clear it from the tray menu.
+- Translations are cached locally in `%APPDATA%\Glance\cache.json` (up to 300 entries). Turn this off or clear it in Settings → 缓存 (Cache).
 - The log (`glance.log`) records timings and character counts only. It never records text or keys.
 
 ## Build
 
-You need Windows 10/11 x64, Visual Studio 2022 with C++ desktop development, Git for Windows, and the MoonBit toolchain (`moon`).
+You need Windows 10/11 x64, Visual Studio 2022 with C++ desktop development, clang (LLVM or [llvm-mingw](https://github.com/mstorsjo/llvm-mingw)), and a `pionc` built from [Pion](https://github.com/AFK-surf/pion). Check out [Invar](https://github.com/AFK-surf/invar) and [pion-packages](https://github.com/AFK-surf/pion-packages) next to this repository, at the commits pinned in `.github/workflows/windows.yml`, and fetch the WebView2 SDK once with `sh ../invar/packages/host/tools/fetch-webview2.sh`.
 
 ```powershell
+$env:PIONC = "..\pion\out\pionc_release.exe"
 powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -Configuration Release   # out\Release\glance.exe
 out\Release\glance.exe --selftest
 out\Release\glance.exe --smoke deepseek "Hello, world"   # one real request
 ```
 
-The UI is built on [mbui](https://github.com/AFK-surf/still.fail/tree/main/libs/mbui). `scripts/fetch-stillfail.sh` fetches only that directory, at the commit in `stillfail.lock`.
+The UI is written in Pion on [Invar](https://github.com/AFK-surf/invar); the Windows side (tray, shortcut, reading the selection, HTTP) is plain C/C++ in `native/`.
 
 ## Known limitations
 

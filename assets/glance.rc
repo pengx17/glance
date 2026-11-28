@@ -1,8 +1,9 @@
 1 ICON "glance.ico"
+MBUI_ENV RCDATA "mbui.env"
 
 1 VERSIONINFO
-FILEVERSION 0,1,0,0
-PRODUCTVERSION 0,1,0,0
+FILEVERSION 0,2,0,0
+PRODUCTVERSION 0,2,0,0
 FILEOS 0x40004
 FILETYPE 0x1
 BEGIN
@@ -12,11 +13,11 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "pengx17"
       VALUE "FileDescription", "Glance - selected-text translator"
-      VALUE "FileVersion", "0.1.0"
+      VALUE "FileVersion", "0.2.0"
       VALUE "InternalName", "glance"
       VALUE "OriginalFilename", "glance.exe"
       VALUE "ProductName", "Glance"
-      VALUE "ProductVersion", "0.1.0"
+      VALUE "ProductVersion", "0.2.0"
     END
   END
   BLOCK "VarFileInfo"

@@ -1,0 +1,756 @@
+import "hostapi"
+import "motion"
+import "text"
+import "ui"
+import "view"
+
+// The popup: what Glance shows by the pointer, put up the moment the shortcut is pressed (a thin caret in it till
+// something comes), the words read filled in as they are read and the translation as it comes (a model's typed out as
+// its pieces come). A window of mbui's beside the first, made see-through (patches/mbui-clear-window.patch) and then
+// what it is by gl_popup_own: no frame, not on the taskbar, over the others, never taking the keyboard from the program
+// the words were read in, the system's acrylic behind it with the system's rounded corners, edge and shadow. In it one
+// card: a head with the languages and the service, and 复制 once the translation is all there; the words read (muted,
+// three lines at most, scrolled past that); a note where they were cut; the translation, laid out from its Markdown
+// (markdown.mbt: paragraphs, list items with hanging marks, headings, code), scrolled where the card would be taller
+// than it may be. Nothing in it is cut short with an ellipsis. It can be dragged by any part of it but its button.
+//
+// Its content comes in rising a few points as it turns opaque (170 ms, ease-out) as its window is shown, and goes
+// fading (110 ms) as Escape or a click outside closes it, its window hidden after.
+//
+// A model's answer comes in pieces of a character or two, unevenly: it is typed out at the pace the pieces come
+// (reveal_pace), each character fading in as it is typed (fade_pieces), so it flows rather than jumps; the head stays
+// as it is, so the card grows only at its foot, a line at a time, and its window grows to it smoothly (gl_popup_place).
+//
+// Its size is the card's, laid out at its width (View::laid_size, in points) each time what it shows changes; where it
+// goes is worked out here (place_popup: under the pointer, kept inside the work area of the pointer's monitor at that
+// monitor's scale, kept on the side it was first put on as it grows), and the window put there by gl_popup_place.
+
+// moved to 00_init_order.pion: pop_src
+
+// moved to 00_init_order.pion: pop_meta
+
+// moved to 00_init_order.pion: pop_note
+
+// moved to 00_init_order.pion: pop_kind
+
+// moved to 00_init_order.pion: caret_on
+
+// ---- the translation typed out ----
+
+// moved to 00_init_order.pion: rv_to
+
+// moved to 00_init_order.pion: rv_at
+
+// moved to 00_init_order.pion: rv_now
+
+// moved to 00_init_order.pion: rv_rev
+
+// moved to 00_init_order.pion: rv_any
+
+// moved to 00_init_order.pion: rv_done
+
+// moved to 00_init_order.pion: rv_typed
+
+// moved to 00_init_order.pion: rv_ended
+
+// moved to 00_init_order.pion: rv_gap
+
+// moved to 00_init_order.pion: rv_came_at
+
+// moved to 00_init_order.pion: rv_credit
+
+// moved to 00_init_order.pion: rv_step_at
+
+// moved to 00_init_order.pion: rv_stepping
+
+// moved to 00_init_order.pion: fade_ms
+
+// moved to 00_init_order.pion: step_ms
+
+fn reveal_pace(behind : Int, gap : Double, dt : Double, credit : Double, ended : Bool, first : Bool) -> (Int, Double) {
+  if behind <= 0 {
+    return (0, 0.0)
+  }
+  let horizon = if ended {
+    if gap < 120.0 {
+      gap
+    } else {
+      120.0
+    }
+  } else {
+    gap * 1.15
+  }
+  let mut c = credit + behind.to_double() / horizon * dt
+  if first && c < 1.0 {
+    c = 1.0
+  }
+  let mut k = c.to_int()
+  if k > behind {
+    k = behind
+  }
+  (k, if k == behind { 0.0 } else { c - k.to_double() })
+}
+
+fn fade_pieces(chars : Array[Char], at : Array[Double], now : Double, base : Int64) -> Array[(String, Int64)] {
+  let out : Array[(String, Int64)] = []
+  let n = if at.length() < chars.length() { at.length() } else { chars.length() }
+  let piece = StringBuilder::new()
+  let mut ink = -1L
+  for i in 0..<n {
+    let k = (now - at[i]) / fade_ms
+    let a = if k >= 1.0 {
+      16
+    } else if k <= 0.0 {
+      0
+    } else {
+      (16.0 * (1.0 - (1.0 - k) * (1.0 - k))).to_int()
+    }
+    let this = if a >= 16 {
+      0L
+    } else {
+      (base & 0xFFFFFF00L) | (a * 16).to_int64()
+    }
+    if this != ink && i > 0 {
+      out.push((piece.to_string(), ink))
+      piece.reset()
+    }
+    ink = this
+    piece.write_char(chars[i])
+  }
+  if n > 0 {
+    out.push((piece.to_string(), ink))
+  }
+  out
+}
+
+// moved to 00_init_order.pion: rv_blocks
+
+// moved to 00_init_order.pion: blocks_most
+
+fn block_runs(b : MdBlock) -> Array[text::Run] {
+  let shown = rv_at.v.length()
+  let out : Array[text::Run] = []
+  for g in b.segs {
+    let cs = chars(g.text)
+    let at : Array[Double] = []
+    for k in 0..<cs.length() {
+      if g.src + k >= shown {
+        break
+      }
+      at.push(rv_at.v[g.src + k])
+    }
+    for p in fade_pieces(cs, at, rv_now.v, ink_main) {
+      out.push(text::span(p.0, code=g.style == 1 && b.kind != 3, mono=b.kind == 3, weight=if b.kind == 2 { 650 } else if g.style == 2 { 600 } else { 0 }, color=p.1),)
+    }
+    if at.length() < cs.length() {
+      break
+    }
+  }
+  out
+}
+
+fn block_shown(i : Int) -> Option[MdBlock] {
+  let bs = rv_blocks.v
+  if i < bs.length() && bs[i].first < rv_at.v.length() {
+    Some(bs[i])
+  } else {
+    None
+  }
+}
+
+fn mark_ink(i : Int) -> Int64 {
+  match block_shown(i) {
+    Some(b) => {
+      let p = fade_pieces(['•'], [rv_at.v[b.first]], rv_now.v, ink_muted)
+      if p.length() > 0 && p[0].1 != 0L {
+        p[0].1
+      } else {
+        ink_muted
+      }
+    }
+    None => ink_muted
+  }
+}
+
+fn reveal_set(text : String, typed~ : Bool, ended~ : Bool) -> Unit {
+  let to = chars(text)
+  let card = pop_card.v
+  let now = match card {
+    Some(c) => c.cause_at()
+    None => 0.0
+  }
+  rv_now.v = now
+  if !typed || card is None {
+    rv_typed.v = false
+    rv_ended.v = true
+    rv_to.v = to
+    rv_blocks.v = md_blocks(text)
+    rv_at.v = Array::make(to.length(), -1.0e9)
+    rv_credit.v = 0.0
+    rv_any.set(to.length() > 0)
+    rv_done.set(true)
+    rv_rev.set(rv_rev.untracked() + 1)
+    return
+  }
+  let old = rv_to.v
+  let shown = rv_at.v.length()
+  let mut keeps = rv_typed.v && shown <= to.length()
+  if keeps {
+    for i in 0..<shown {
+      if old[i] != to[i] {
+        keeps = false
+        break
+      }
+    }
+  }
+  if !keeps {
+    rv_at.v = []
+    rv_credit.v = 0.0
+    rv_came_at.v = -1.0
+    rv_gap.v = 100.0
+  }
+  if !keeps || to.length() > old.length() {
+    if rv_came_at.v >= 0.0 {
+      let g = rv_gap.v * 0.6 + (now - rv_came_at.v) * 0.4
+      rv_gap.v = if g < 30.0 {
+        30.0
+      } else if g > 260.0 {
+        260.0
+      } else {
+        g
+      }
+    }
+    rv_came_at.v = now
+  }
+  rv_typed.v = true
+  rv_ended.v = ended
+  rv_to.v = to
+  rv_blocks.v = md_blocks(text)
+  rv_any.set(rv_at.v.length() > 0)
+  rv_done.set(false)
+  rv_rev.set(rv_rev.untracked() + 1)
+  reveal_go(now)
+}
+
+fn reveal_go(now : Double) -> Unit {
+  guard !rv_stepping.v else { return }
+  guard pop_card.v is Some(c) else { return }
+  rv_stepping.v = true
+  rv_step_at.v = now
+  c.at_moment(now + step_ms, reveal_step, later=true) |> ignore
+}
+
+fn reveal_step() -> Unit {
+  rv_stepping.v = false
+  guard rv_typed.v else { return }
+  guard pop_card.v is Some(c) else { return }
+  let now = c.cause_at()
+  let dt = now - rv_step_at.v
+  rv_step_at.v = now
+  rv_now.v = now
+  let total = rv_to.v.length()
+  let n = rv_at.v.length()
+  let (k, credit) = reveal_pace(total - n, rv_gap.v, if dt > 50.0 { 50.0 } else { dt }, rv_credit.v, rv_ended.v, n == 0)
+  rv_credit.v = credit
+  for _ in 0..<k {
+    rv_at.v.push(now)
+  }
+  let shown = rv_at.v.length()
+  let fading = shown > 0 && now - rv_at.v[shown - 1] < fade_ms
+  rv_any.set(shown > 0)
+  rv_rev.set(rv_rev.untracked() + 1)
+  if shown < total || fading {
+    rv_stepping.v = true
+    c.at_moment(now + step_ms, reveal_step, later=true) |> ignore
+  } else if rv_ended.v {
+    rv_done.set(true)
+  }
+  popup_refit()
+}
+
+// moved to 00_init_order.pion: pop_copied
+
+// moved to 00_init_order.pion: pop_full
+
+// moved to 00_init_order.pion: pop_card
+
+// moved to 00_init_order.pion: card_w
+
+// moved to 00_init_order.pion: halo
+
+// moved to 00_init_order.pion: ink_main
+
+// moved to 00_init_order.pion: ink_soft
+
+// moved to 00_init_order.pion: ink_muted
+
+// moved to 00_init_order.pion: ink_faint
+
+// moved to 00_init_order.pion: ink_warn
+
+// moved to 00_init_order.pion: ink_error
+
+// moved to 00_init_order.pion: pop_anim
+
+fn pop_animate(kind : Int) -> Unit {
+  let (n, _) = pop_anim.untracked()
+  pop_anim.set((n + 1, kind))
+}
+
+// moved to 00_init_order.pion: pop_up
+
+// moved to 00_init_order.pion: placed_side
+
+// moved to 00_init_order.pion: theme_kept
+
+fn popup_window(root : view::View) -> Unit {
+  root.box(fn(room) {
+    room.over(view::Live::Is(true)).padding(view::Live::Is(halo)).lines_up(view::Live::Is(Some(.Start))).lies_along(view::Live::Is(.Start)) |> ignore
+    room.box(fn(card) { card_of(card) }) |> ignore
+  })
+  |> ignore
+  gl_post_built()
+}
+
+fn card_of(card : view::View) -> Unit {
+  pop_card.v = Some(card)
+  let shown = motion::NodeWay::new(0.0)
+  card.reacts(fn() { pop_anim.get() }, at_start=false, fn(a) {
+    let (_, kind) = a
+    if kind == 1 {
+      shown.go(card, 1.0, motion::tween(170.0, ease=.Out))
+    } else if kind == 2 {
+      shown.go(card, 0.0, motion::tween(110.0, ease=.Out))
+      card.at_moment(card.cause_at() + 120.0, fn() { if pop_anim.untracked().1 == 2 { gl_popup_hide() } }, later=true)
+      |> ignore
+    } else {
+      shown.put(0.0)
+    }
+  })
+  card
+  .width(view::Live::Is(Some(card_w)))
+  .shrink(view::Live::Is(0.0))
+  .padding(view::Live::Is((12.0, 7.0, 12.0, 10.0)))
+  .gap(view::Live::Is(4.0))
+  .alpha(view::Live::By(fn() { shown.shown(card) }))
+  .drawn_off(view::Live::By(fn() { (0.0, 8.0 * (1.0 - shown.shown(card))) }))
+  .on_drag(fn(d) {
+    match d.kind {
+      Down => gl_drag_begin()
+      Moved => gl_drag_move()
+      _ => ()
+    }
+  })
+  |> ignore
+  card_words(card)
+}
+
+fn card_words(card : view::View) -> Unit {
+  card.box(fn(head) {
+    head
+    .row(view::Live::Is(true))
+    .lines_up(view::Live::Is(Some(.Middle)))
+    .gap(view::Live::Is(5.0))
+    .min_height(view::Live::Is(Some(18.0)))
+    .shrink(view::Live::Is(0.0))
+    |> ignore
+    head.box(fn(m) {
+      m
+      .grow(view::Live::Is(1.0))
+      .shrink(view::Live::Is(1.0))
+      .min_width(view::Live::Is(Some(0.0)))
+      .words(view::Live::By(fn() { pop_meta.get() }), look={
+        ..view::words_plain,
+        size: 9.5,
+        line: 13.0,
+        wrap: false,
+      })
+      .ink(view::Live::Is(ink_faint))
+      |> ignore
+    })
+    |> ignore
+    copy_button(head)
+  })
+  |> ignore
+  card.box(fn(sb) {
+    sb
+    .laid_nowhere(view::Live::By(fn() { pop_src.get() == "" }))
+    .height(view::Live::By(fn() { Some(src_h.get()) }))
+    |> ignore
+    sb.scrolls(src_scroll, slop=ui::touch_slop(), bar=ui::tree_scroll_bar(), fn(s) {
+      s.box(fn(w) {
+        src_inner.v = Some(w)
+        w
+        .fills_across(view::Live::Is(true))
+        .words(view::Live::By(fn() { pop_src.get() }), look={ ..view::words_plain, size: 10.5, line: 15.0 })
+        .ink(view::Live::Is(ink_muted))
+        |> ignore
+      })
+      |> ignore
+    })
+    |> ignore
+    // (as tall as fit_heights says, never less: what scrolls gives way to the window's height else, and the window is
+    // made as tall as the card)
+    sb.shrink(view::Live::Is(0.0)).min_height(view::Live::By(fn() { Some(src_h.get()) })) |> ignore
+  })
+  |> ignore
+  card.box(fn(n) {
+    n
+    .laid_nowhere(view::Live::By(fn() { pop_note.get() == "" }))
+    .shrink(view::Live::Is(0.0))
+    .words(view::Live::By(fn() { pop_note.get() }), look={
+      ..view::words_plain,
+      size: 10.0,
+      line: 14.0,
+    })
+    .ink(view::Live::Is(ink_warn))
+    |> ignore
+  })
+  |> ignore
+  card.box(fn(tb) {
+    text_box.v = Some(tb)
+    tb.height(view::Live::By(fn() { Some(text_h.get()) })) |> ignore
+    tb.scrolls(text_scroll, slop=ui::touch_slop(), bar=ui::tree_scroll_bar(), fn(s) {
+      s.box(fn(inner) {
+        text_inner.v = Some(inner)
+        inner.fills_across(view::Live::Is(true)) |> ignore
+        caret_of(inner)
+        for i in 0..<blocks_most {
+          block_of(inner, i)
+        }
+      })
+      |> ignore
+    })
+    |> ignore
+    tb.shrink(view::Live::Is(0.0)).min_height(view::Live::By(fn() { Some(text_h.get()) })) |> ignore
+  })
+  |> ignore
+}
+
+// moved to 00_init_order.pion: src_most
+
+// moved to 00_init_order.pion: card_most
+
+// moved to 00_init_order.pion: src_h
+
+// moved to 00_init_order.pion: text_h
+
+// moved to 00_init_order.pion: src_inner
+
+// moved to 00_init_order.pion: text_box
+
+// moved to 00_init_order.pion: text_inner
+
+fn fit_heights() -> String {
+  guard src_inner.v is Some(si) && text_inner.v is Some(ti) && text_box.v is Some(tb) && pop_card.v is Some(card) else {
+    return "fit: parts not made (src \{src_inner.v is Some(_)}, text \{text_inner.v is Some(_)}, box \{text_box.v is Some(_)})"
+  }
+  let sh = si.laid_size().1
+  src_h.set(if sh < src_most { sh } else { src_most })
+  let th = ti.laid_size().1
+  let ch = card.laid_size().1
+  let tbh = tb.laid_size().1
+  let room = card_most.untracked() - (ch - tbh)
+  text_h.set(if th <= room { th } else if room > 40.0 { room } else { 40.0 })
+  "fit: words read \{sh.round().to_int()}, translation \{th.round().to_int()} shown \{text_h.untracked().round().to_int()}, room \{room.round().to_int()}"
+}
+
+// moved to 00_init_order.pion: src_scroll
+
+// moved to 00_init_order.pion: text_scroll
+
+fn caret_of(parent : view::View) -> Unit {
+  parent.box(fn(c) {
+    let glow = motion::NodeWay::new(1.0)
+    let waiting = fn() { pop_kind.get() == 3 && !rv_any.get() }
+    c.reacts(fn() { (waiting(), caret_on.get()) }, fn(v) {
+      let (on, bright) = v
+      if on {
+        glow.go(c, if bright { 1.0 } else { 0.2 }, motion::tween(420.0, ease=.InOut))
+        c.at_moment(c.cause_at() + 530.0, fn() { caret_on.set(!caret_on.untracked()) }, later=true) |> ignore
+      } else {
+        glow.put(1.0)
+      }
+    })
+    c
+    .laid_nowhere(view::Live::By(fn() { !waiting() }))
+    .row(view::Live::Is(true))
+    .lines_up(view::Live::Is(Some(.Middle)))
+    .height(view::Live::Is(Some(18.0)))
+    |> ignore
+    c.box(fn(bar) {
+      bar
+      .width(view::Live::Is(Some(2.0)))
+      .height(view::Live::Is(Some(12.0)))
+      .radius(view::Live::Is(1.0))
+      .ground(view::Live::Is(ink_soft))
+      .alpha(view::Live::By(fn() { glow.shown(c) }))
+      |> ignore
+    })
+    |> ignore
+  })
+  |> ignore
+}
+
+fn block_of(parent : view::View, i : Int) -> Unit {
+  let now = fn() {
+    rv_rev.get() |> ignore
+    block_shown(i)
+  }
+  parent.box(fn(row) {
+    row
+    .laid_nowhere(view::Live::By(fn() { now() is None }))
+    .row(view::Live::Is(true))
+    .lines_up(view::Live::Is(Some(.Start)))
+    .gap(view::Live::Is(5.0))
+    .padding(view::Live::By(fn() {
+      match now() {
+        Some(b) => {
+          let prev = if i > 0 && i - 1 < rv_blocks.v.length() { rv_blocks.v[i - 1].kind } else { -1 }
+          let top = if i == 0 {
+            0.0
+          } else if b.kind == 1 && prev == 1 {
+            2.0
+          } else if b.kind == 2 {
+            9.0
+          } else {
+            7.0
+          }
+          (if b.kind == 1 { b.level.to_double() * 13.0 } else { 0.0 }, top, 0.0, 0.0)
+        }
+        None => (0.0, 0.0, 0.0, 0.0)
+      }
+    }))
+    |> ignore
+    row.box(fn(m) {
+      m
+      .laid_nowhere(view::Live::By(fn() { !(match now() { Some(b) => b.kind == 1, None => false }) }))
+      .shrink(view::Live::Is(0.0))
+      .min_width(view::Live::Is(Some(9.0)))
+      .words(view::Live::By(fn() {
+        match now() {
+          Some(b) => b.mark
+          None => ""
+        }
+      }), look={ ..view::words_plain, size: 12.0, line: 18.0, wrap: false })
+      .ink(view::Live::By(fn() {
+        now() |> ignore
+        mark_ink(i)
+      }))
+      |> ignore
+    })
+    |> ignore
+    row.box(fn(t) {
+      t
+      .grow(view::Live::Is(1.0))
+      .shrink(view::Live::Is(1.0))
+      .min_width(view::Live::Is(Some(0.0)))
+      .padding(view::Live::By(fn() { if (match now() { Some(b) => b.kind == 3, None => false }) { (8.0, 5.0, 8.0, 5.0) } else { (0.0, 0.0, 0.0, 0.0) } }))
+      .radius(view::Live::Is(5.0))
+      .ground(view::Live::By(fn() { if (match now() { Some(b) => b.kind == 3, None => false }) { 0x00000038L } else { 0L } }))
+      .words_runs(view::Live::By(fn() {
+          match now() {
+            Some(b) => block_runs(b)
+            None => []
+          }
+        }), look={ ..view::words_plain, size: 12.0, line: 18.0 })
+      .runs_look(view::Live::Is({ ..view::runs_plain, code_ink: 0xE9ECF1FFL, code_ground: 0xFFFFFF1CL, code_scale: 0.92 }))
+      .ink(view::Live::By(fn() {
+        match (pop_kind.get(), now()) {
+          (2, _) => ink_error
+          (1, _) => ink_soft
+          (_, Some(b)) if b.kind == 4 => ink_soft
+          _ => ink_main
+        }
+      }))
+      |> ignore
+    })
+    |> ignore
+  })
+  |> ignore
+}
+
+fn copy_button(parent : view::View) -> Unit {
+  parent.box(fn(b) {
+    let seen = motion::NodeWay::new(0.0)
+    let ready = fn() { pop_kind.get() == 0 && rv_done.get() }
+    b.reacts(ready, fn(on) { if on { seen.go(b, 1.0, motion::tween(180.0, ease=.Out)) } else { seen.put(0.0) } })
+    b
+    .height(view::Live::Is(Some(17.0)))
+    .padding(view::Live::Is((6.0, 0.0, 6.0, 0.0)))
+    .radius(view::Live::Is(4.0))
+    .shrink(view::Live::Is(0.0))
+    .lines_up(view::Live::Is(Some(.Middle)))
+    .lies_along(view::Live::Is(.Middle))
+    .presses(view::Live::By(ready))
+    .alpha(view::Live::By(fn() { seen.shown(b) }))
+    .cursor(view::Live::Is(Some(.Hand)))
+    .says(view::Live::By(fn() { Some(view::said(.Button, label="复制译文")) }))
+    .on_press(copy_translation)
+    .ground(view::Live::By(fn() {
+      if b.pressed() {
+        0x555A67FFL
+      } else if b.pointed() {
+        0x494E5AFFL
+      } else {
+        0x3C404AFFL
+      }
+    }))
+    |> ignore
+    b.box(fn(w) {
+      w
+      .words(view::Live::By(fn() { if pop_copied.get() { "已复制" } else { "复制" } }), look={
+        ..view::words_plain,
+        size: 9.5,
+        weight: 500,
+        line: 13.0,
+        wrap: false,
+      })
+      .ink(view::Live::By(fn() { if b.pointed() { ink_main } else { ink_soft } }))
+      |> ignore
+    })
+    |> ignore
+  })
+  |> ignore
+}
+
+fn copy_translation() -> Unit {
+  if pop_full.v != "" {
+    ui::clipboard_set(pop_full.v)
+    pop_copied.set(true)
+    log("copied: \{char_count(pop_full.v)} chars")
+  }
+}
+
+fn place_popup(ax : Int, ay : Int, w : Double, h : Double, l : Int, t : Int, r : Int, b : Int, dpi : Int, side~ : Int = 0) -> (Int, Int, Int, Int) {
+  let k = (if dpi > 0 { dpi } else { 96 }).to_double() / 96.0
+  let mut pw = (w * k).ceil().to_int()
+  let mut ph = (h * k).ceil().to_int()
+  if pw > r - l {
+    pw = r - l
+  }
+  if ph > b - t {
+    ph = b - t
+  }
+  let below = (20.0 * k).round().to_int()
+  let above = (10.0 * k).round().to_int()
+  let mut x = ax - (16.0 * k).round().to_int()
+  let mut y = ay + below
+  // (`side`: 1 kept under the pointer, 2 kept above it, as it was first put, so a card growing as its words come does
+  // not jump to the other side; 0 under it where there is room)
+  if side == 2 || (side == 0 && y + ph > b) {
+    y = ay - above - ph
+  }
+  if y < t {
+    y = t
+  }
+  if y + ph > b {
+    y = b - ph
+  }
+  if x + pw > r {
+    x = r - pw
+  }
+  if x < l {
+    x = l
+  }
+  (x, y, pw, ph)
+}
+
+// moved to 00_init_order.pion: popup_owned
+
+fn own_popup() -> Unit {
+  if popup_owned.v {
+    return
+  }
+  gl_next_clear()
+  let wid = ui::window_open_here("popup")
+  if wid <= 0 {
+    return
+  }
+  let own = gl_popup_own(wid)
+  if own > 0 {
+    popup_owned.v = true
+    log("popup: \{if own == 1 { "acrylic behind it" } else { "no acrylic (plain)" }}")
+  }
+}
+
+// moved to 00_init_order.pion: placed_at
+
+// moved to 00_init_order.pion: placed_size
+
+fn popup_show(ax : Int, ay : Int) -> Unit {
+  own_popup()
+  let m = numbers_of(text_of(gl_monitor_at(ax, ay)))
+  if m.length() < 5 {
+    return
+  }
+  // (no taller than three fifths of the monitor's work area, 440 points at the most: its translation scrolled past)
+  let tall = (m[3] - m[1]).to_double() / ((if m[4] > 0 { m[4] } else { 96 }).to_double() / 96.0) * 0.6
+  card_most.set(if tall < 440.0 { tall } else { 440.0 })
+  let fit = fit_heights()
+  let (w, h) = match pop_card.v {
+    Some(c) => c.laid_size()
+    None => (card_w, 120.0)
+  }
+  placed_at.v = (ax, ay)
+  placed_size.v = (w, h)
+  // (up already, as its words come: kept on the side of the pointer it was first put on)
+  let side = if pop_up.v { placed_side.v } else { 0 }
+  let (x, y, pw, ph) = place_popup(ax, ay, w, h, m[0], m[1], m[2], m[3], m[4], side=side)
+  if side == 0 {
+    placed_side.v = if y >= ay { 1 } else { 2 }
+  }
+  let k = (if m[4] > 0 { m[4] } else { 96 }).to_double() / 96.0
+  let (hl, ht, hr, hb) = halo
+  let l = (hl * k).round().to_int()
+  let t = (ht * k).round().to_int()
+  let r = (hr * k).round().to_int()
+  let b = (hb * k).round().to_int()
+  // (out of sight till its window is uncovered, {"do":"shown"}: it comes in from there; already up, it stays)
+  if pop_up.v {
+    pop_animate(1)
+  } else {
+    pop_animate(0)
+  }
+  pop_up.v = true
+  gl_popup_place(x - l, y - t, pw + l + r, ph + t + b, l, t, r, b)
+  hostapi::request_frame()
+  log("popup: card \{w.round().to_int()}x\{h.round().to_int()} pt at dpi \{m[4]}, placed \{x},\{y} \{pw}x\{ph}; \{fit}; \{text_of(gl_popup_state())}")
+}
+
+fn popup_shown() -> Unit {
+  if pop_up.v {
+    pop_animate(1)
+  }
+}
+
+fn popup_gone() -> Unit {
+  pop_up.v = false
+  pop_animate(2)
+}
+
+fn popup_refit() -> Unit {
+  guard pop_up.v else { return }
+  guard pop_card.v is Some(c) else { return }
+  fit_heights() |> ignore
+  if c.laid_size() != placed_size.v {
+    popup_show(placed_at.v.0, placed_at.v.1)
+  }
+}
+
+fn show_card(kind : Int, src : String, text : String, meta : String, note : String, typed~ : Bool = false, ended~ : Bool = true) -> Unit {
+  // (a translation anew, or what was read anew: back at their tops)
+  if !typed {
+    text_scroll.put(0.0)
+  }
+  if src != pop_src.untracked() {
+    src_scroll.put(0.0)
+  }
+  pop_kind.set(kind)
+  pop_src.set(src)
+  pop_meta.set(meta)
+  pop_note.set(note)
+  pop_copied.set(false)
+  pop_full.v = if kind == 0 { text } else { "" }
+  reveal_set(text, typed=typed, ended=ended)
+}

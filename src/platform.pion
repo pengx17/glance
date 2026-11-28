@@ -1,0 +1,359 @@
+import "mbt_compat"
+
+// What Glance asks of the system, and nothing of its UI: one set of calls, answered on Windows by platform_win.c
+// (the run, the icon, the shortcut, the popup's window, files), grab_win.cpp (the selection read) and http_win.c (the
+// translation services). Text crosses as UTF-8 in the MoonBit-shaped byte arrays the native side was written for
+// (invar's compat moonbit.h), borrowed for the call; what happens outside the frames comes on the channel "gl".
+
+extern "C" fn c_mb_from(p : Ptr, n : Int64) -> Ptr = "pion_mb_bytes_from_raw"
+extern "C" fn c_mb_len(p : Ptr) -> Int = "pion_mb_bytes_len"
+extern "C" fn c_mb_decref(p : Ptr) -> Unit = "moonbit_decref"
+
+fn mb(b : Bytes) -> Ptr {
+  c_mb_from(bytes_data_ptr(b), b.length().to_int64())
+}
+
+fn mb_take(p : Ptr) -> Bytes {
+  let n = c_mb_len(p)
+  let b = if n > 0 { bytes_from_ptr(p, n) } else { Bytes::new(0) }
+  c_mb_decref(p)
+  b
+}
+
+fn cstr(s : String) -> Bytes {
+  mbt_compat::utf8_encode(s + "\u{0}")
+}
+
+fn text_of(b : Bytes) -> String {
+  mbt_compat::utf8_decode_lossy(b)
+}
+
+extern "C" fn c_gl_start(again : Int, text : Ptr) -> Int = "gl_start"
+
+fn gl_start(again : Int, text : Bytes) -> Int {
+  let p = mb(text)
+  let r = c_gl_start(again, p)
+  c_mb_decref(p)
+  r
+}
+
+extern "C" fn c_gl_args() -> Ptr = "gl_args"
+
+fn gl_args() -> Bytes {
+  mb_take(c_gl_args())
+}
+
+extern "C" fn gl_quit() -> Unit = "gl_quit"
+
+extern "C" fn gl_exit(code : Int) -> Unit = "gl_exit"
+
+extern "C" fn c_gl_print(text : Ptr) -> Unit = "gl_print"
+
+fn gl_print(text : Bytes) -> Unit {
+  let p = mb(text)
+  c_gl_print(p)
+  c_mb_decref(p)
+}
+
+fn say(line : String) -> Unit {
+  gl_print(mbt_compat::utf8_encode(line + "\n"))
+}
+
+extern "C" fn c_gl_log(line : Ptr) -> Unit = "gl_log"
+
+fn log(line : String) -> Unit {
+  let p = mb(mbt_compat::utf8_encode(line))
+  c_gl_log(p)
+  c_mb_decref(p)
+}
+
+extern "C" fn c_gl_data_dir() -> Ptr = "gl_data_dir"
+
+fn gl_data_dir() -> Bytes {
+  mb_take(c_gl_data_dir())
+}
+
+fn data_file(name : String) -> String {
+  text_of(gl_data_dir()) + "\\" + name
+}
+
+extern "C" fn c_gl_read_file(path : Ptr) -> Ptr = "gl_read_file"
+
+fn gl_read_file(path : Bytes) -> Bytes {
+  let p = mb(path)
+  let r = mb_take(c_gl_read_file(p))
+  c_mb_decref(p)
+  r
+}
+
+extern "C" fn c_gl_write_file(path : Ptr, data : Ptr) -> Int = "gl_write_file"
+
+fn gl_write_file(path : Bytes, data : Bytes) -> Int {
+  let p = mb(path)
+  let d = mb(data)
+  let r = c_gl_write_file(p, d)
+  c_mb_decref(p)
+  c_mb_decref(d)
+  r
+}
+
+extern "C" fn c_gl_delete_file(path : Ptr) -> Int = "gl_delete_file"
+
+fn gl_delete_file(path : Bytes) -> Int {
+  let p = mb(path)
+  let r = c_gl_delete_file(p)
+  c_mb_decref(p)
+  r
+}
+
+extern "C" fn c_gl_env(name : Ptr) -> Ptr = "gl_env"
+
+fn gl_env(name : Bytes) -> Bytes {
+  let p = mb(name)
+  let r = mb_take(c_gl_env(p))
+  c_mb_decref(p)
+  r
+}
+
+extern "C" fn c_gl_edit_file(path : Ptr) -> Unit = "gl_edit_file"
+
+fn gl_edit_file(path : Bytes) -> Unit {
+  let p = mb(path)
+  c_gl_edit_file(p)
+  c_mb_decref(p)
+}
+
+extern "C" fn c_gl_open(what : Ptr) -> Unit = "gl_open"
+
+fn gl_open(what : Bytes) -> Unit {
+  let p = mb(what)
+  c_gl_open(p)
+  c_mb_decref(p)
+}
+
+extern "C" fn c_gl_set_menu(lines : Ptr) -> Unit = "gl_set_menu"
+
+fn gl_set_menu(lines : Bytes) -> Unit {
+  let p = mb(lines)
+  c_gl_set_menu(p)
+  c_mb_decref(p)
+}
+
+extern "C" fn c_gl_tray_tip(text : Ptr) -> Unit = "gl_tray_tip"
+
+fn gl_tray_tip(text : Bytes) -> Unit {
+  let p = mb(text)
+  c_gl_tray_tip(p)
+  c_mb_decref(p)
+}
+
+extern "C" fn c_gl_tray_note(title : Ptr, text : Ptr) -> Unit = "gl_tray_note"
+
+fn note(title : String, text : String) -> Unit {
+  let a = mb(cstr(title))
+  let b = mb(cstr(text))
+  c_gl_tray_note(a, b)
+  c_mb_decref(a)
+  c_mb_decref(b)
+}
+
+extern "C" fn gl_tray_on() -> Int = "gl_tray_on"
+
+extern "C" fn gl_hotkey(mods : Int, vk : Int) -> Int = "gl_hotkey"
+
+extern "C" fn gl_next_clear() -> Unit = "gl_next_clear"
+
+extern "C" fn gl_popup_own(wid : Int) -> Int = "gl_popup_own"
+
+extern "C" fn gl_post_built() -> Unit = "gl_post_built"
+
+extern "C" fn gl_popup_hide() -> Unit = "gl_popup_hide"
+
+extern "C" fn gl_drag_begin() -> Unit = "gl_drag_begin"
+
+extern "C" fn gl_drag_move() -> Unit = "gl_drag_move"
+
+extern "C" fn c_gl_monitor_at(x : Int, y : Int) -> Ptr = "gl_monitor_at"
+
+fn gl_monitor_at(x : Int, y : Int) -> Bytes {
+  mb_take(c_gl_monitor_at(x, y))
+}
+
+extern "C" fn gl_popup_place(x : Int, y : Int, w : Int, h : Int, l : Int, t : Int, r : Int, b : Int) -> Unit = "gl_popup_place"
+
+extern "C" fn c_gl_popup_state() -> Ptr = "gl_popup_state"
+
+fn gl_popup_state() -> Bytes {
+  mb_take(c_gl_popup_state())
+}
+
+extern "C" fn gl_session_begin() -> Unit = "gl_session_begin"
+
+extern "C" fn c_gl_clipboard_text() -> Ptr = "gl_clipboard_text"
+
+fn gl_clipboard_text() -> Bytes {
+  mb_take(c_gl_clipboard_text())
+}
+
+extern "C" fn c_gl_post_text(text : Ptr) -> Unit = "gl_post_text"
+
+fn gl_post_text(text : Bytes) -> Unit {
+  let p = mb(text)
+  c_gl_post_text(p)
+  c_mb_decref(p)
+}
+
+extern "C" fn gl_post_ready() -> Unit = "gl_post_ready"
+
+extern "C" fn c_gl_cursor() -> Ptr = "gl_cursor"
+
+fn gl_cursor() -> Bytes {
+  mb_take(c_gl_cursor())
+}
+
+extern "C" fn c_gl_http(id : Int, verb : Ptr, url : Ptr, headers : Ptr, body : Ptr, timeout_ms : Int, stream : Int) -> Unit = "gl_http"
+
+fn gl_http(id : Int, verb : Bytes, url : Bytes, headers : Bytes, body : Bytes, timeout_ms : Int, stream : Int) -> Unit {
+  let v = mb(verb)
+  let u = mb(url)
+  let h = mb(headers)
+  let b = mb(body)
+  c_gl_http(id, v, u, h, b, timeout_ms, stream)
+  c_mb_decref(v)
+  c_mb_decref(u)
+  c_mb_decref(h)
+  c_mb_decref(b)
+}
+
+extern "C" fn c_gl_http_now(verb : Ptr, url : Ptr, headers : Ptr, body : Ptr, timeout_ms : Int) -> Ptr = "gl_http_now"
+
+fn gl_http_now(verb : Bytes, url : Bytes, headers : Bytes, body : Bytes, timeout_ms : Int) -> Bytes {
+  let v = mb(verb)
+  let u = mb(url)
+  let h = mb(headers)
+  let b = mb(body)
+  let r = mb_take(c_gl_http_now(v, u, h, b, timeout_ms))
+  c_mb_decref(v)
+  c_mb_decref(u)
+  c_mb_decref(h)
+  c_mb_decref(b)
+  r
+}
+
+extern "C" fn gl_autostart() -> Int = "gl_autostart"
+
+extern "C" fn gl_set_autostart(on : Int) -> Int = "gl_set_autostart"
+
+extern "C" fn gl_now_ms() -> Double = "gl_now_ms"
+
+fn numbers_of(s : String) -> Array[Int] {
+  let out : Array[Int] = []
+  for part in s.split(",") {
+    match mbt_compat::str_try_parse_int(part.trim()) {
+      Ok(n) => out.push(n)
+      Err(_) => out.push(0)
+    }
+  }
+  out
+}
+
+fn json_of(s : String) -> Option[mbt_compat::MbtJson] {
+  match mbt_compat::mbt_json_parse(s) {
+    Ok(j) => Some(j)
+    Err(_) => None
+  }
+}
+
+fn jtext(o : mbt_compat::OrderedMap[String, mbt_compat::MbtJson], k : String, or : String) -> String {
+  match o.get(k) {
+    Some(mbt_compat::MbtJson::String(s)) => s
+    _ => or
+  }
+}
+
+fn jint(o : mbt_compat::OrderedMap[String, mbt_compat::MbtJson], k : String, or : Int) -> Int {
+  match o.get(k) {
+    Some(mbt_compat::MbtJson::Number(v, _)) => v.to_int()
+    _ => or
+  }
+}
+
+fn jbool(o : mbt_compat::OrderedMap[String, mbt_compat::MbtJson], k : String, or : Bool) -> Bool {
+  match o.get(k) {
+    Some(mbt_compat::MbtJson::True) => true
+    Some(mbt_compat::MbtJson::False) => false
+    _ => or
+  }
+}
+
+fn jq(s : String) -> String {
+  let sb = StringBuilder::new()
+  sb.write_char('"')
+  for c in chars(s) {
+    let n = c.to_int()
+    if c == '"' {
+      sb.write_string("\\\"")
+    } else if c == '\\' {
+      sb.write_string("\\\\")
+    } else if c == '\n' {
+      sb.write_string("\\n")
+    } else if c == '\r' {
+      sb.write_string("\\r")
+    } else if c == '\t' {
+      sb.write_string("\\t")
+    } else if n < 0x20 {
+      sb.write_string("\\u00")
+      sb.write_char(hex_digit(n >> 4))
+      sb.write_char(hex_digit(n & 15))
+    } else {
+      sb.write_char(c)
+    }
+  }
+  sb.write_char('"')
+  sb.to_string()
+}
+
+fn hex_digit(n : Int) -> Char {
+  let d = "0123456789ABCDEF"
+  d.code_unit_at(n & 15).unsafe_to_char()
+}
+
+fn url_encode(s : String) -> String {
+  let sb = StringBuilder::new()
+  let b = mbt_compat::utf8_encode(s)
+  for i in 0..<b.length() {
+    let n = b[i].to_int()
+    let plain = (n >= 0x30 && n <= 0x39) || (n >= 0x41 && n <= 0x5A) || (n >= 0x61 && n <= 0x7A) || n == 0x2D ||
+      n == 0x5F || n == 0x2E || n == 0x7E
+    if plain {
+      sb.write_char(n.unsafe_to_char())
+    } else {
+      sb.write_char('%')
+      sb.write_char(hex_digit(n >> 4))
+      sb.write_char(hex_digit(n & 15))
+    }
+  }
+  sb.to_string()
+}
+
+// ---- strings: Pion's are UTF-8, counted in bytes; the app counts and cuts characters ----
+
+fn chars(s : String) -> Array[Char] {
+  mbt_compat::str_scalars(s)
+}
+
+fn str_of(cs : Array[Char]) -> String {
+  mbt_compat::str_from_char_array(cs)
+}
+
+fn trim_chars(s : String, set : String) -> String {
+  mbt_compat::str_trim(s, chars=set)
+}
+
+fn lower(s : String) -> String {
+  mbt_compat::str_to_lower(s)
+}
+
+fn replace_all(s : String, old : String, by : String) -> String {
+  s.replace(old, by)
+}

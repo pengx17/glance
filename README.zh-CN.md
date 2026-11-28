@@ -37,7 +37,20 @@ powershell -ExecutionPolicy Bypass -File scripts\uninstall.ps1   # 加 -Purge �
 
 ## 配置
 
-托盘菜单「编辑配置文件」会用记事本打开 `%APPDATA%\Glance\config.json`。改完保存后，选「重新加载配置」生效。
+托盘菜单「设置…」打开设置窗口。改动立即生效，不用保存，也不用重新加载。
+
+| 分页 | 内容 |
+| --- | --- |
+| 常规 | 快捷键（点一下框，再按新的组合键）、开机时启动、译成哪种语言、原文已是目标语言时译成哪种语言、最多翻译字数 |
+| 翻译服务 | Google、DeepSeek 或 OpenAI；Google 失败时改用 MyMemory；DeepSeek 和 OpenAI 的 API key、接口地址（`base_url`）和模型，兼容 OpenAI 接口的服务都能用 |
+| 缓存 | 打开或关闭本机译文缓存，清空缓存 |
+| 高级 | 打开 `config.json` 或数据目录 |
+
+**API key**：直接填在设置里；也可以不填，改设环境变量，比如 `setx DEEPSEEK_API_KEY "sk-..."`。设置里会显示当前用的是哪一个。环境变量每次请求都会重新读取，改完不用重启。
+
+### config.json（高级）
+
+所有设置都存在 `%APPDATA%\Glance\config.json`。托盘菜单「编辑配置文件」会用记事本打开它，改完保存后，选「重新加载配置」生效。
 
 ```json
 {
@@ -50,13 +63,9 @@ powershell -ExecutionPolicy Bypass -File scripts\uninstall.ps1   # 加 -Purge �
 }
 ```
 
-- `provider` 可以填 `google`、`deepseek` 或 `openai`，也能在托盘菜单里直接切换。
-- **API key**：建议放在环境变量里，比如 `setx DEEPSEEK_API_KEY "sk-..."`。Glance 每次请求都会重新读取，改完不用重启。也可以直接填到配置文件的 `api_key` 里。
-- `base_url` 和 `model` 可以换成任何兼容 OpenAI 接口的服务。
-- 其他选项：
-  - `max_chars`：一次最多翻译的字数，默认 3000。
-  - `cache`：是否在本机缓存译文，默认 `true`。
-  - `fallback`：Google 被限流时改用的免费服务。填 `""` 就不用。
+- `provider` 可以填 `google`、`deepseek` 或 `openai`。
+- `api_key` 是在设置里填的 key；它为空时，读 `api_key_env` 指定的环境变量。
+- 其他选项：`base_url`；`max_chars`（默认 3000）；`cache`（默认 `true`）；`fallback`（`"mymemory"`，填 `""` 就不用）。
 
 ## 怎么读取选中的文字
 
@@ -68,20 +77,21 @@ powershell -ExecutionPolicy Bypass -File scripts\uninstall.ps1   # 加 -Purge �
 ## 隐私
 
 - 选中的文字只会发给你选择的翻译服务。
-- 译文缓存在本机的 `%APPDATA%\Glance\cache.json`，最多 300 条。可以设 `"cache": false` 关掉，或在托盘菜单里清空。
+- 译文缓存在本机的 `%APPDATA%\Glance\cache.json`，最多 300 条。可以在「设置…」的「缓存」里关掉或清空。
 - 日志 `glance.log` 只记录耗时和字数，不记录原文、译文和 key。
 
 ## 编译
 
-需要 Windows 10/11 x64、Visual Studio 2022（装「使用 C++ 的桌面开发」）、Git for Windows，以及 MoonBit 工具链（`moon`）。
+需要 Windows 10/11 x64、Visual Studio 2022（装「使用 C++ 的桌面开发」）、clang（LLVM 或 [llvm-mingw](https://github.com/mstorsjo/llvm-mingw)），以及用 [Pion](https://github.com/AFK-surf/pion) 编出来的 `pionc`。把 [Invar](https://github.com/AFK-surf/invar) 和 [pion-packages](https://github.com/AFK-surf/pion-packages) 检出到本仓库旁边，版本用 `.github/workflows/windows.yml` 里钉的提交；再运行一次 `sh ../invar/packages/host/tools/fetch-webview2.sh` 拉取 WebView2 SDK。
 
 ```powershell
+$env:PIONC = "..\pion\out\pionc_release.exe"
 powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -Configuration Release   # 生成 out\Release\glance.exe
 out\Release\glance.exe --selftest
 out\Release\glance.exe --smoke deepseek "Hello, world"   # 真实请求一次
 ```
 
-界面基于 [mbui](https://github.com/AFK-surf/still.fail/tree/main/libs/mbui)。`scripts/fetch-stillfail.sh` 只会拉取这一个目录，版本是 `stillfail.lock` 里记录的那个提交。
+界面用 Pion 写，基于 [Invar](https://github.com/AFK-surf/invar)；Windows 这一侧（托盘、快捷键、读取选区、HTTP）是 `native/` 里的 C/C++。
 
 ## 已知限制
 

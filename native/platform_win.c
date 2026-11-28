@@ -94,7 +94,26 @@ double gl_now_ms(void) {
 
 // ---- one run, the icon, the shortcut ----
 
-#define GL_CLASS L"Glance.Tray"
+#define GL_CLASS gl_class()
+
+// A test run (GLANCE_TEST_ID, with GLANCE_DATA_DIR): beside the person's own Glance, by a name of its own; no icon, no
+// shortcut, the Run key left alone.
+static const wchar_t *test_id(void) {
+  static wchar_t id[40];
+  static int read;
+  if (!read) {
+    read = 1;
+    DWORD n = GetEnvironmentVariableW(L"GLANCE_TEST_ID", id, 40);
+    if (n == 0 || n >= 40) id[0] = 0;
+  }
+  return id;
+}
+
+static const wchar_t *gl_class(void) {
+  static wchar_t c[64];
+  if (!c[0]) _snwprintf(c, 63, *test_id() ? L"Glance.Tray.%ls" : L"Glance.Tray", test_id());
+  return c;
+}
 #define WM_GL_TRAY (WM_APP + 60)
 #define WM_GL_AGAIN (WM_APP + 61)
 #define WM_GL_DISMISS (WM_APP + 62)
@@ -120,6 +139,7 @@ static HICON own_icon(int size) {
 static wchar_t tray_tip[128] = L"Glance";
 
 static void tray_put(void) {
+  if (*test_id()) return;
   if (tray.hIcon) DestroyIcon(tray.hIcon);
   memset(&tray, 0, sizeof tray);
   tray.cbSize = sizeof tray;
@@ -414,7 +434,7 @@ static LRESULT CALLBACK tray_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
       if (wp == GL_HOTKEY_ID) translate_asked();
       return 0;
     case WM_GL_AGAIN:  // started again: as its arguments say (gl_start)
-      if (wp == 1) gl_tell("{\"do\":\"menu\",\"item\":\"config\"}", NULL, 0);
+      if (wp == 1) gl_tell("{\"do\":\"menu\",\"item\":\"settings\"}", NULL, 0);
       else if (wp == 2) gl_tell("{\"do\":\"menu\",\"item\":\"quit\"}", NULL, 0);
       else if (wp == 3) translate_asked();
       else gl_tell("{\"do\":\"again\"}", NULL, 0);
@@ -460,7 +480,7 @@ static LRESULT CALLBACK tray_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         case NIN_SELECT:
         case NIN_KEYSELECT:
         case WM_CONTEXTMENU: tray_menu(GET_X_LPARAM(wp), GET_Y_LPARAM(wp)); break;
-        case NIN_BALLOONUSERCLICK: gl_tell("{\"do\":\"menu\",\"item\":\"config\"}", NULL, 0); break;
+        case NIN_BALLOONUSERCLICK: gl_tell("{\"do\":\"menu\",\"item\":\"settings\"}", NULL, 0); break;
       }
       return 0;
     case WM_QUERYENDSESSION:
@@ -487,7 +507,10 @@ static void tray_window_made(void) {
 // settings, 2 quit, 3 translate the selection) or handed `text` to translate: this one ends.
 int32_t gl_start(int32_t again, moonbit_bytes_t text) {
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-  one_run = CreateMutexW(NULL, TRUE, L"Local\\Glance.OneRun");
+  wchar_t run_name[96];
+  _snwprintf(run_name, 95, *test_id() ? L"Local\\Glance.OneRun.%ls" : L"Local\\Glance.OneRun", test_id());
+  run_name[95] = 0;
+  one_run = CreateMutexW(NULL, TRUE, run_name);
   if (one_run && GetLastError() == ERROR_ALREADY_EXISTS) {
     HWND other = FindWindowW(GL_CLASS, NULL);
     if (other) {
@@ -505,18 +528,6 @@ int32_t gl_start(int32_t again, moonbit_bytes_t text) {
     return 0;
   }
   tray_window_made();
-  // (mbui's compiled shaders kept in %LOCALAPPDATA%\Glance\shaders: the next start loads them, not compiles them)
-  if (!_wgetenv(L"MBUI_SHADERS")) {
-    wchar_t local[MAX_PATH] = {0}, dir[MAX_PATH * 2] = {0};
-    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH);
-    if (n > 0 && n < MAX_PATH - 40) {
-      _snwprintf(dir, MAX_PATH * 2 - 1, L"%ls\\Glance", local);
-      CreateDirectoryW(dir, NULL);
-      wcscat_s(dir, MAX_PATH * 2, L"\\shaders");
-      CreateDirectoryW(dir, NULL);
-      _wputenv_s(L"MBUI_SHADERS", dir);
-    }
-  }
   taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
   ChangeWindowMessageFilterEx(tray_hwnd, taskbar_created, MSGFLT_ALLOW, NULL);
   ChangeWindowMessageFilterEx(tray_hwnd, WM_COPYDATA, MSGFLT_ALLOW, NULL);
@@ -533,7 +544,7 @@ int32_t gl_hotkey(int32_t mods, int32_t vk) {
   if (!tray_hwnd) return 0;
   if (hotkey_on) UnregisterHotKey(tray_hwnd, GL_HOTKEY_ID);
   hotkey_on = 0;
-  if (vk == 0) return 1;
+  if (vk == 0 || *test_id()) return 1;
   hotkey_on = RegisterHotKey(tray_hwnd, GL_HOTKEY_ID, (UINT)mods | MOD_NOREPEAT, (UINT)vk) ? 1 : 0;
   return hotkey_on;
 }
@@ -973,6 +984,7 @@ void gl_post_text(moonbit_bytes_t text) {
 }
 
 void gl_post_ready(void) { gl_tell("{\"do\":\"ready\"}", NULL, 0); }
+void gl_post_settings(void) { gl_tell("{\"do\":\"menu\",\"item\":\"settings\"}", NULL, 0); }
 
 // The pointer on the screen: "x,y" (pixels).
 moonbit_bytes_t gl_cursor(void) {
@@ -997,6 +1009,7 @@ int32_t gl_autostart(void) {
 }
 
 int32_t gl_set_autostart(int32_t on) {
+  if (*test_id()) return 1;
   HKEY k;
   if (RegOpenKeyExW(HKEY_CURRENT_USER, RUN_KEY, 0, KEY_SET_VALUE, &k) != ERROR_SUCCESS) return 0;
   LONG r;
@@ -1028,4 +1041,119 @@ void gl_quit(void) {
   fflush(stdout);
   TerminateProcess(GetCurrentProcess(), 0);
   ExitProcess(0);
+}
+
+// ---- the settings window ----
+
+// Window `wid` (a window of the app's with the system's frame) put in the middle of the work area of the monitor the
+// pointer is on, `w` by `h` points of page inside its frame, its title bar dark, brought to the front.
+void gl_window_center(int32_t wid, int32_t w, int32_t h) {
+  HWND hw = (HWND)mb_app_hwnd_of(wid);
+  if (!hw) return;
+  POINT p;
+  GetCursorPos(&p);
+  HMONITOR mon = MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST);
+  MONITORINFO mi = {sizeof mi};
+  GetMonitorInfoW(mon, &mi);
+  UINT dx = 96, dy = 96;
+  if (FAILED(GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &dx, &dy))) dx = 96;
+  BOOL dark = TRUE;
+  DwmSetWindowAttribute(hw, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof dark);
+  RECT r = {0, 0, MulDiv(w, (int)dx, 96), MulDiv(h, (int)dx, 96)};
+  AdjustWindowRectExForDpi(&r, (DWORD)GetWindowLongPtrW(hw, GWL_STYLE), FALSE, (DWORD)GetWindowLongPtrW(hw, GWL_EXSTYLE), dx);
+  int ww = r.right - r.left, wh = r.bottom - r.top;
+  RECT a = mi.rcWork;
+  if (wh > a.bottom - a.top - 24) wh = a.bottom - a.top - 24;
+  int x = a.left + ((a.right - a.left) - ww) / 2, y = a.top + ((a.bottom - a.top) - wh) / 2;
+  if (*test_id()) {
+    SetWindowPos(hw, NULL, x, y, ww, wh, SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    return;
+  }
+  SetWindowPos(hw, NULL, x, y, ww, wh, SWP_NOZORDER | SWP_SHOWWINDOW);
+  SetForegroundWindow(hw);
+}
+
+int32_t gl_test_run(void) { return *test_id() ? 1 : 0; }
+
+// The next window opened not taking the keyboard as it shows (a test run's).
+extern void mb_app_next_clear_ex(int clear, int no_activate);
+void gl_next_quiet(void) { mb_app_next_clear_ex(0, 1); }
+
+// Window `wid` brought to the front (open already): 1 it is there.
+int32_t gl_window_front(int32_t wid) {
+  HWND hw = (HWND)mb_app_hwnd_of(wid);
+  if (!hw || !IsWindow(hw)) return 0;
+  if (IsIconic(hw)) ShowWindow(hw, SW_RESTORE);
+  SetForegroundWindow(hw);
+  return 1;
+}
+
+// A shortcut recorded for the settings: the next key pressed while one of this run's windows is in front, with the
+// modifiers held, told as {"do":"key-pressed","how":"key"|"cancel"|"clear","mods":…,"vk":…} (Esc alone cancels,
+// Backspace or Delete alone clears); the keys are kept from the program in front, so the shortcut in use now is not
+// set off as it is pressed again. Any other program coming to the front cancels it.
+static HHOOK key_hook;
+static int key_mods;
+
+static void key_record_end(const char *how, int mods, int vk) {
+  if (key_hook) {
+    UnhookWindowsHookEx(key_hook);
+    key_hook = NULL;
+  }
+  key_mods = 0;
+  char json[96];
+  snprintf(json, sizeof json, "{\"do\":\"key-pressed\",\"how\":\"%s\",\"mods\":%d,\"vk\":%d}", how, mods, vk);
+  gl_tell(json, NULL, 0);
+}
+
+static int key_mod_of(DWORD vk) {
+  switch (vk) {
+    case VK_MENU: case VK_LMENU: case VK_RMENU: return MOD_ALT;
+    case VK_CONTROL: case VK_LCONTROL: case VK_RCONTROL: return MOD_CONTROL;
+    case VK_SHIFT: case VK_LSHIFT: case VK_RSHIFT: return MOD_SHIFT;
+    case VK_LWIN: case VK_RWIN: return MOD_WIN;
+  }
+  return 0;
+}
+
+static LRESULT CALLBACK key_hook_proc(int code, WPARAM wp, LPARAM lp) {
+  if (code != HC_ACTION || !key_hook) return CallNextHookEx(NULL, code, wp, lp);
+  const KBDLLHOOKSTRUCT *k = (const KBDLLHOOKSTRUCT *)lp;
+  if (k->flags & LLKHF_INJECTED) return CallNextHookEx(NULL, code, wp, lp);
+  DWORD pid = 0;
+  GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+  if (pid != GetCurrentProcessId()) {
+    key_record_end("cancel", 0, 0);
+    return CallNextHookEx(NULL, code, wp, lp);
+  }
+  int down = wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN;
+  int mod = key_mod_of(k->vkCode);
+  if (mod) {
+    if (down) key_mods |= mod;
+    else key_mods &= ~mod;
+    return 1;
+  }
+  if (!down) return 1;
+  int vk = (int)k->vkCode;
+  if (vk == VK_ESCAPE && key_mods == 0) key_record_end("cancel", 0, 0);
+  else if ((vk == VK_BACK || vk == VK_DELETE) && key_mods == 0) key_record_end("clear", 0, 0);
+  else key_record_end("key", key_mods, vk);
+  return 1;
+}
+
+int32_t gl_key_record(int32_t on) {
+  if (!on) {
+    if (key_hook) UnhookWindowsHookEx(key_hook);
+    key_hook = NULL;
+    key_mods = 0;
+    return 1;
+  }
+  if (key_hook) return 1;
+  key_mods = 0;
+  if (GetAsyncKeyState(VK_MENU) & 0x8000) key_mods |= MOD_ALT;
+  if (GetAsyncKeyState(VK_CONTROL) & 0x8000) key_mods |= MOD_CONTROL;
+  if (GetAsyncKeyState(VK_SHIFT) & 0x8000) key_mods |= MOD_SHIFT;
+  if ((GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN)) & 0x8000) key_mods |= MOD_WIN;
+  key_hook = SetWindowsHookExW(WH_KEYBOARD_LL, key_hook_proc, GetModuleHandleW(NULL), 0);
+  return key_hook ? 1 : 0;
 }

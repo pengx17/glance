@@ -1,0 +1,698 @@
+import "mbt_compat"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+extern "C" fn gl_window_center(wid : Int, w : Int, h : Int) -> Unit = "gl_window_center"
+
+extern "C" fn gl_window_front(wid : Int) -> Int = "gl_window_front"
+
+extern "C" fn gl_key_record(on : Int) -> Int = "gl_key_record"
+
+extern "C" fn gl_post_settings() -> Unit = "gl_post_settings"
+
+extern "C" fn gl_test_run() -> Int = "gl_test_run"
+
+extern "C" fn gl_next_quiet() -> Unit = "gl_next_quiet"
+
+let settings_wid : mbt_compat::Ref[Int] = mbt_compat::ref_new(0)
+
+let conf_rev : signals::Signal[Int] = signals::signal(0)
+
+let settings_tab : signals::Signal[Int] = signals::signal(0)
+
+let settings_tabs : Array[String] = ["常规", "翻译服务", "缓存", "高级"]
+
+let recording : signals::Signal[Bool] = signals::signal(false)
+
+let key_trouble : signals::Signal[String] = signals::signal("")
+
+let cache_note : signals::Signal[String] = signals::signal("")
+
+let set_ink : Int64 = 0xF2F3F5FFL
+
+let set_muted : Int64 = 0xA3A9B4FFL
+
+let set_ground : Int64 = 0x17181CFFL
+
+let set_card : Int64 = 0x222429FFL
+
+let set_accent : Int64 = 0x2F9BFFFFL
+
+let set_warn : Int64 = 0xE5A545FFL
+
+fn conf() -> Config {
+  let _ = conf_rev.get()
+  config.v
+}
+
+fn open_settings() -> Unit {
+  if settings_wid.v > 0 && gl_window_front(settings_wid.v) == 1 {
+    return
+  }
+  match ui::env("GLANCE_SETTINGS_TAB") {
+    "0" => settings_tab.set(0)
+    "1" => settings_tab.set(1)
+    "2" => settings_tab.set(2)
+    "3" => settings_tab.set(3)
+    _ => ()
+  }
+  if gl_test_run() == 1 {
+    gl_next_quiet()
+  }
+  let wid = ui::window_open_here("{\"role\":\"settings\",\"title\":\"Glance 设置\",\"w\":560,\"h\":400,\"minW\":480,\"minH\":340}")
+  if wid <= 0 {
+    log("settings: window not opened")
+    return
+  }
+  settings_wid.v = wid
+  gl_window_center(wid, 560, 400)
+  log("settings: opened (window \{wid})")
+}
+
+// Every change is kept at once: the file written, what it changes applied (the menu, the cache read where it is
+// turned on); the shortcut is applied as it is recorded (key_pressed).
+fn change(f : (Config) -> Config) -> Unit {
+  let before = config.v
+  let c = f(before)
+  if c == before {
+    return
+  }
+  config.v = c
+  save_config()
+  if c.cache && !before.cache {
+    cache_load()
+  }
+  conf_rev.set(conf_rev.untracked() + 1)
+  refresh_menu()
+}
+
+fn hotkey_now() -> Unit {
+  match parse_hotkey(config.v.hotkey) {
+    Some((m, vk)) => hotkey_state.v = if gl_hotkey(m, vk) == 1 { 0 } else { 1 }
+    None => {
+      let _ = gl_hotkey(0, 0)
+      hotkey_state.v = 2
+    }
+  }
+  conf_rev.set(conf_rev.untracked() + 1)
+  refresh_menu()
+}
+
+fn record_key() -> Unit {
+  key_trouble.set("")
+  if recording.untracked() {
+    let _ = gl_key_record(0)
+    recording.set(false)
+    hotkey_now()
+    return
+  }
+  let _ = gl_hotkey(0, 0)
+  if gl_key_record(1) == 1 {
+    recording.set(true)
+  } else {
+    hotkey_now()
+  }
+}
+
+fn key_pressed(how : String, mods : Int, vk : Int) -> Unit {
+  if !recording.untracked() {
+    return
+  }
+  recording.set(false)
+  if how != "key" {
+    hotkey_now()
+    return
+  }
+  let fkey = vk >= 0x70 && vk <= 0x87
+  if mods == 0 && !fkey {
+    key_trouble.set("要和 Ctrl、Alt 或 Win 一起按（F1–F24 可以单独用）")
+    hotkey_now()
+    return
+  }
+  let text = hotkey_text(mods, vk)
+  match parse_hotkey(text) {
+    Some(_) => ()
+    None => {
+      key_trouble.set("暂不支持这个键：换字母、数字、F1–F24 或 Space")
+      hotkey_now()
+      return
+    }
+  }
+  if gl_hotkey(mods, vk) != 1 {
+    key_trouble.set("\{text} 已被其他程序占用，换一个")
+    hotkey_now()
+    return
+  }
+  log("settings: hotkey set to \{text}")
+  config.v = Config::{ ..config.v, hotkey: text }
+  save_config()
+  hotkey_state.v = 0
+  conf_rev.set(conf_rev.untracked() + 1)
+  refresh_menu()
+}
+
+fn settings_closed() -> Unit {
+  if recording.untracked() {
+    let _ = gl_key_record(0)
+    recording.set(false)
+    hotkey_now()
+  }
+  settings_wid.v = 0
+}
+
+fn settings_window(root : view::View) -> Unit {
+  key_trouble.set("")
+  cache_note.set("")
+  let k = fn(code : Int, action : String, mods : Int) -> view::Binding {
+    view::Binding::{ keys: [view::Stroke::{ code: code, mods: mods }], action: action, when: view::KeyWhen::Always }
+  }
+  let _ = root.keymap(view::Live::Is(view::Keymap::new([k(ui::key_escape, "close", 0)])))
+  let _ = root.on_action("close", fn(_) {
+    if recording.untracked() {
+      return false
+    }
+    let wid = settings_wid.v
+    settings_closed()
+    if wid > 0 {
+      ui::window_close_here(wid)
+    }
+    true
+  })
+  let _ = root.box(fn(w) {
+    let _ = w.over(view::Live::Is(true)).ground(view::Live::Is(set_ground)).row(view::Live::Is(true))
+    let _ = w.box(fn(side) {
+      let _ = side
+      .width(view::Live::Is(Some(132.0)))
+      .shrink(view::Live::Is(0.0))
+      .padding(view::Live::Is((10.0, 14.0, 10.0, 14.0)))
+      .gap(view::Live::Is(2.0))
+      for i, name in settings_tabs {
+        let _ = side.box(fn(t) {
+          let _ = t
+          .row(view::Live::Is(true))
+          .height(view::Live::Is(Some(28.0)))
+          .padding(view::Live::Is((10.0, 0.0, 10.0, 0.0)))
+          .radius(view::Live::Is(6.0))
+          .lines_up(view::Live::Is(Some(view::Along::Middle)))
+          .presses(view::Live::Is(true))
+          .cursor(view::Live::Is(Some(view::Cursor::Hand)))
+          .says(view::Live::By(fn() { Some(view::said(view::Role::Radio, label=name, selected=settings_tab.get() == i)) }))
+          .on_press(fn() { settings_tab.set(i) })
+          .ground(view::Live::By(fn() {
+            if settings_tab.get() == i {
+              0x2C2F37FFL
+            } else if t.pointed() {
+              0xFFFFFF0CL
+            } else {
+              0L
+            }
+          }))
+          let _ = t.box(fn(x) {
+            let _ = x
+            .words(view::Live::Is(name), look=view::WordsLook::{ ..view::words_plain, size: 12.0, weight: 500, line: 16.0, wrap: false })
+            .ink(view::Live::By(fn() { if settings_tab.get() == i || t.pointed() { set_ink } else { set_muted } }))
+          })
+        })
+      }
+    })
+    let _ = w.box(fn(line) {
+      let _ = line.width(view::Live::Is(Some(1.0))).shrink(view::Live::Is(0.0)).ground(view::Live::Is(0xFFFFFF14L))
+    })
+    let _ = w.box(fn(main) {
+      let _ = main.grow(view::Live::Is(1.0)).shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
+      let _ = main.box(fn(viewport) {
+        let _ = viewport.over(view::Live::Is(true)).scrolls(view::Scroll::new(), slop=ui::touch_slop(), bar=ui::tree_scroll_bar(), fn(page) {
+          let _ = page.padding(view::Live::Is((18.0, 14.0, 18.0, 18.0)))
+          let pages : Array[(view::View) -> Unit] = [general_page, service_page, cache_page, advanced_page]
+          for i, make in pages {
+            let _ = page.box(fn(p) {
+              let page_in = motion::NodeWay::new(if settings_tab.untracked() == i { 1.0 } else { 0.0 })
+              p.reacts(fn() { settings_tab.get() == i }, at_start=false, fn(on) {
+                if on {
+                  page_in.go_from(p, 0.0, 1.0, motion::tween(140.0, ease=.Out))
+                } else {
+                  page_in.put(0.0)
+                }
+              })
+              let _ = p
+              .laid_nowhere(view::Live::By(fn() { settings_tab.get() != i }))
+              .alpha(view::Live::By(fn() { page_in.shown(p) }))
+              .drawn_off(view::Live::By(fn() { (0.0, 4.0 * (1.0 - page_in.shown(p))) }))
+              .gap(view::Live::Is(10.0))
+              set_words(p, fn() { settings_tabs[i] }, 14.0, set_ink, weight=600)
+              make(p)
+            })
+          }
+        })
+      })
+    })
+  })
+}
+
+let lang_choices : Array[(String, String)] = [("简体中文", "zh-CN"), ("繁体中文", "zh-TW"), ("英语", "en"), ("日语", "ja"), ("韩语", "ko")]
+
+let alt_choices : Array[(String, String)] = [("英语", "en"), ("日语", "ja"), ("韩语", "ko"), ("繁体中文", "zh-TW")]
+
+fn lang_names(choices : Array[(String, String)], now : String) -> Array[String] {
+  let out : Array[String] = []
+  let mut found = false
+  for c in choices {
+    out.push(c.0)
+    if lower(c.1) == lower(now) {
+      found = true
+    }
+  }
+  if !found {
+    out.push(now)
+  }
+  out
+}
+
+fn lang_at(choices : Array[(String, String)], now : String) -> Int {
+  for i, c in choices {
+    if lower(c.1) == lower(now) {
+      return i
+    }
+  }
+  choices.length()
+}
+
+fn general_page(p : view::View) -> Unit {
+  set_group(p, "", fn(g) {
+    set_row(g, "快捷键", fn(r) { key_box(r) }, note=fn() {
+      let t = key_trouble.get()
+      if t != "" {
+        t
+      } else if recording.get() {
+        "按下想用的组合键；Esc 取消"
+      } else {
+        let _ = conf()
+        match hotkey_state.v {
+          1 => "已被其他程序占用，点一下换一个"
+          2 => "看不懂这个快捷键，点一下重新录"
+          _ => "选中文字后按它翻译"
+        }
+      }
+    }, note_ink=fn() {
+      let _ = conf()
+      if key_trouble.get() != "" || hotkey_state.v != 0 { set_warn } else { set_muted }
+    })
+    set_row(g, "开机时启动", fn(r) {
+      switch(r, fn() {
+        let _ = conf_rev.get()
+        gl_autostart() == 1
+      }, fn(on) {
+        if gl_set_autostart(if on { 1 } else { 0 }) != 1 {
+          note("Glance", "开机启动没有设置成功。")
+        }
+        log("autostart \{if on { "on" } else { "off" }}")
+        conf_rev.set(conf_rev.untracked() + 1)
+        refresh_menu()
+      })
+    })
+  })
+  set_group(p, "语言", fn(g) {
+    set_row(g, "译成", fn(r) {
+      choice(r, fn() { lang_names(lang_choices, conf().target) }, fn() { lang_at(lang_choices, conf().target) }, fn(i) {
+        if i < lang_choices.length() {
+          change(fn(c) { Config::{ ..c, target: lang_choices[i].1 } })
+        }
+      })
+    })
+    set_row(g, "原文已是目标语言时译成", fn(r) {
+      choice(r, fn() { lang_names(alt_choices, conf().target_alt) }, fn() { lang_at(alt_choices, conf().target_alt) }, fn(i) {
+        if i < alt_choices.length() {
+          change(fn(c) { Config::{ ..c, target_alt: alt_choices[i].1 } })
+        }
+      })
+    }, note=fn() { "例如选了简体中文，又选中了一段中文" })
+    set_row(g, "最多翻译字数", fn(r) {
+      text_box(r, 90.0, fn() { conf().max_chars.to_string() }, "3000", false, fn(s) {
+        match mbt_compat::str_try_parse_int(s.trim()) {
+          Ok(n) if n >= 50 && n <= 20000 => change(fn(c) { Config::{ ..c, max_chars: n } })
+          _ => ()
+        }
+      })
+    }, note=fn() { "50 到 20000；超出的部分不翻译" })
+  })
+}
+
+fn service_page(p : view::View) -> Unit {
+  set_group(p, "", fn(g) {
+    set_row(g, "翻译服务", fn(r) {
+      choice(r, fn() { ["Google 翻译", "DeepSeek", "OpenAI"] }, fn() {
+        match conf().provider {
+          "deepseek" => 1
+          "openai" => 2
+          _ => 0
+        }
+      }, fn(i) {
+        let pv = ["google", "deepseek", "openai"][i]
+        change(fn(c) { Config::{ ..c, provider: pv } })
+        log("service set: \{pv}")
+      })
+    }, note=fn() {
+      let c = conf()
+      if is_llm(c.provider) && api_key(llm_of(c, c.provider)) == "" {
+        "还没有 \{provider_name(c.provider)} 的 API key，在下面填写"
+      } else if c.provider == "google" {
+        "免密钥；DeepSeek / OpenAI 需要自己的 API key"
+      } else {
+        ""
+      }
+    }, note_ink=fn() {
+      let c = conf()
+      if is_llm(c.provider) && api_key(llm_of(c, c.provider)) == "" { set_warn } else { set_muted }
+    })
+    set_row(g, "Google 失败时改用 MyMemory", fn(r) {
+      switch(r, fn() { conf().fallback == "mymemory" }, fn(on) {
+        change(fn(c) { Config::{ ..c, fallback: if on { "mymemory" } else { "none" } } })
+      })
+    }, note=fn() { "免费，只翻译 450 字节以内的短文本" })
+  })
+  llm_group(p, "deepseek")
+  llm_group(p, "openai")
+}
+
+fn llm_set(c : Config, p : String, l : Llm) -> Config {
+  if p == "deepseek" {
+    Config::{ ..c, deepseek: l }
+  } else {
+    Config::{ ..c, openai: l }
+  }
+}
+
+fn llm_group(p : view::View, which : String) -> Unit {
+  set_group(p, provider_name(which), fn(g) {
+    set_row(g, "API key", fn(r) {
+      text_box(r, 220.0, fn() { llm_of(conf(), which).key }, "sk-…", true, fn(s) {
+        change(fn(c) { llm_set(c, which, Llm::{ ..llm_of(c, which), key: s.trim() }) })
+      })
+    }, note=fn() {
+      let l = llm_of(conf(), which)
+      let from_env = l.key_env != "" && text_of(gl_env(cstr(l.key_env))).trim() != ""
+      if l.key.trim() != "" {
+        if from_env { "已填写，优先于环境变量 \{l.key_env}" } else { "只存在本机的配置文件里" }
+      } else if from_env {
+        "未填写：正在用环境变量 \{l.key_env}"
+      } else {
+        "未填写，也没有环境变量 \{l.key_env}"
+      }
+    })
+    set_row(g, "接口地址", fn(r) {
+      text_box(r, 220.0, fn() { llm_of(conf(), which).base_url }, llm_of(default_config(), which).base_url, false, fn(s) {
+        let v = s.trim()
+        change(fn(c) { llm_set(c, which, Llm::{ ..llm_of(c, which), base_url: if v == "" { llm_of(default_config(), which).base_url } else { v } }) })
+      })
+    })
+    set_row(g, "模型", fn(r) {
+      text_box(r, 220.0, fn() { llm_of(conf(), which).model }, llm_of(default_config(), which).model, false, fn(s) {
+        let v = s.trim()
+        change(fn(c) { llm_set(c, which, Llm::{ ..llm_of(c, which), model: if v == "" { llm_of(default_config(), which).model } else { v } }) })
+      })
+    })
+  })
+}
+
+fn cache_page(p : view::View) -> Unit {
+  set_group(p, "", fn(g) {
+    set_row(g, "缓存翻译结果", fn(r) {
+      switch(r, fn() { conf().cache }, fn(on) { change(fn(c) { Config::{ ..c, cache: on } }) })
+    }, note=fn() { "同样的文字再翻译时直接显示，不再请求；最多保存 300 条" })
+    set_row(g, "已保存的翻译", fn(r) {
+      small_button(r, fn() { "清空" }, fn() {
+        cache_clear()
+        cache_note.set("已清空")
+        log("cache cleared from settings")
+      })
+    }, note=fn() {
+      let n = cache_note.get()
+      if n != "" { n } else { "保存在本机 %APPDATA%\\Glance\\cache.json" }
+    })
+  })
+}
+
+fn advanced_page(p : view::View) -> Unit {
+  set_group(p, "", fn(g) {
+    set_row(g, "配置文件", fn(r) {
+      small_button(r, fn() { "编辑" }, fn() { gl_edit_file(cstr(config_path())) })
+    }, note=fn() { "config.json：这里的设置都在里面，改完在托盘菜单选「重新加载配置」" })
+    set_row(g, "数据目录", fn(r) {
+      small_button(r, fn() { "打开" }, fn() { gl_open(cstr(text_of(gl_data_dir()))) })
+    }, note=fn() { "配置、缓存和日志" })
+  })
+  set_words(p, fn() { "Glance \{app_version}" }, 11.5, set_muted)
+}
+
+fn set_words(parent : view::View, text : () -> String, size : Double, ink : Int64, weight~ : Int = 400) -> Unit {
+  let _ = parent.box(fn(w) {
+    let _ = w
+    .words(view::Live::By(text), look=view::WordsLook::{ ..view::words_plain, size: size, weight: weight, line: (size * 1.45).round(), wrap: false })
+    .ink(view::Live::Is(ink))
+  })
+}
+
+let set_card_rows : mbt_compat::Ref[Int] = mbt_compat::ref_new(0)
+
+fn set_group(parent : view::View, title : String, make : (view::View) -> Unit) -> Unit {
+  let _ = parent.box(fn(g) {
+    let _ = g.gap(view::Live::Is(5.0))
+    if title != "" {
+      set_words(g, fn() { title }, 11.5, set_muted, weight=500)
+    }
+    let _ = g.box(fn(card) {
+      let _ = card
+      .ground(view::Live::Is(set_card))
+      .radius(view::Live::Is(10.0))
+      .edge(view::Live::Is((1.0, 0xFFFFFF1CL)))
+      .padding(view::Live::Is((12.0, 2.0, 12.0, 2.0)))
+      let prev = set_card_rows.v
+      set_card_rows.v = 0
+      make(card)
+      set_card_rows.v = prev
+    })
+  })
+}
+
+fn set_row(
+  parent : view::View,
+  label : String,
+  make : (view::View) -> Unit,
+  note~ : () -> String = fn() { "" },
+  note_ink~ : () -> Int64 = fn() { set_muted },
+) -> Unit {
+  if set_card_rows.v > 0 {
+    let _ = parent.box(fn(sep) { let _ = sep.height(view::Live::Is(Some(1.0))).ground(view::Live::Is(0xFFFFFF10L)) })
+  }
+  set_card_rows.v += 1
+  let _ = parent.box(fn(row) {
+    let _ = row
+    .row(view::Live::Is(true))
+    .min_height(view::Live::Is(Some(36.0)))
+    .padding(view::Live::Is((0.0, 6.0, 0.0, 6.0)))
+    .gap(view::Live::Is(12.0))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    let _ = row.box(fn(l) {
+      let _ = l.grow(view::Live::Is(1.0)).shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0))).gap(view::Live::Is(1.0))
+      set_words(l, fn() { label }, 12.0, set_ink)
+      let _ = l.box(fn(n) {
+        let _ = n
+        .laid_nowhere(view::Live::By(fn() { note() == "" }))
+        .words(view::Live::By(note), look=view::WordsLook::{ ..view::words_plain, size: 10.5, weight: 400, line: 14.0, wrap: true })
+        .ink(view::Live::By(note_ink))
+      })
+    })
+    make(row)
+  })
+}
+
+fn choice(parent : view::View, names : () -> Array[String], at : () -> Int, pick : (Int) -> Unit) -> Unit {
+  let _ = parent.box(fn(seg) {
+    let _ = seg
+    .row(view::Live::Is(true))
+    .pad(view::Live::Is(2.0))
+    .radius(view::Live::Is(7.0))
+    .ground(view::Live::Is(0x131417FFL))
+    .edge(view::Live::Is((1.0, 0xFFFFFF18L)))
+    .gap(view::Live::Is(2.0))
+    .shrink(view::Live::Is(0.0))
+    for i in 0..<6 {
+      let _ = seg.box(fn(b) {
+        let name = fn() {
+          let ns = names()
+          if i < ns.length() { ns[i] } else { "" }
+        }
+        let _ = b
+        .laid_nowhere(view::Live::By(fn() { name() == "" }))
+        .height(view::Live::Is(Some(24.0)))
+        .padding(view::Live::Is((8.0, 0.0, 8.0, 0.0)))
+        .radius(view::Live::Is(5.0))
+        .lines_up(view::Live::Is(Some(view::Along::Middle)))
+        .lies_along(view::Live::Is(view::Lies::Middle))
+        .presses(view::Live::Is(true))
+        .cursor(view::Live::Is(Some(view::Cursor::Hand)))
+        .says(view::Live::By(fn() { Some(view::said(view::Role::Radio, label=name(), selected=at() == i)) }))
+        .on_press(fn() { pick(i) })
+        .ground(view::Live::By(fn() {
+          if at() == i {
+            0x3D414AFFL
+          } else if b.pointed() {
+            0xFFFFFF0FL
+          } else {
+            0L
+          }
+        }))
+        let _ = b.box(fn(t) {
+          let _ = t
+          .words(view::Live::By(name), look=view::WordsLook::{ ..view::words_plain, size: 11.5, weight: 500, line: 15.0, wrap: false })
+          .ink(view::Live::By(fn() { if at() == i || b.pointed() { set_ink } else { set_muted } }))
+        })
+      })
+    }
+  })
+}
+
+fn switch(parent : view::View, on : () -> Bool, set : (Bool) -> Unit) -> Unit {
+  let _ = parent.box(fn(hit) {
+    let knob = motion::NodeWay::new(if signals::untracked(on) { 1.0 } else { 0.0 })
+    hit.reacts(on, at_start=false, fn(now) {
+      knob.go(hit, if now { 1.0 } else { 0.0 }, motion::tween(160.0, ease=.Out))
+    })
+    let _ = hit
+    .width(view::Live::Is(Some(36.0)))
+    .height(view::Live::Is(Some(24.0)))
+    .shrink(view::Live::Is(0.0))
+    .presses(view::Live::Is(true))
+    .cursor(view::Live::Is(Some(view::Cursor::Hand)))
+    .says(view::Live::By(fn() { Some(view::said(view::Role::Switch, label="", check=if on() { view::Check::On } else { view::Check::Off })) }))
+    .on_press(fn() { set(!on()) })
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .lies_along(view::Live::Is(view::Lies::Middle))
+    let _ = hit.box(fn(s) {
+      let _ = s
+      .width(view::Live::Is(Some(32.0)))
+      .height(view::Live::Is(Some(18.0)))
+      .radius(view::Live::Is(9.0))
+      .shrink(view::Live::Is(0.0))
+      .presses(view::Live::Is(false))
+      .ground(view::Live::By(fn() { mix_ink(0x454852FFL, set_accent, knob.shown(s)) }))
+      .lines_up(view::Live::Is(Some(view::Along::Start)))
+      .lies_along(view::Live::Is(view::Lies::Middle))
+      let _ = s.box(fn(k) {
+        let _ = k
+        .width(view::Live::Is(Some(14.0)))
+        .height(view::Live::Is(Some(14.0)))
+        .radius(view::Live::Is(7.0))
+        .ground(view::Live::Is(0xFFFFFFFFL))
+        .offset(view::Live::Is((2.0, 0.0)))
+        .drawn_off(view::Live::By(fn() { (14.0 * knob.shown(k), 0.0) }))
+      })
+    })
+  })
+}
+
+fn small_button(parent : view::View, label : () -> String, press : () -> Unit) -> Unit {
+  let _ = parent.box(fn(b) {
+    let _ = b
+    .height(view::Live::Is(Some(24.0)))
+    .padding(view::Live::Is((10.0, 0.0, 10.0, 0.0)))
+    .radius(view::Live::Is(6.0))
+    .shrink(view::Live::Is(0.0))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .lies_along(view::Live::Is(view::Lies::Middle))
+    .presses(view::Live::Is(true))
+    .cursor(view::Live::Is(Some(view::Cursor::Hand)))
+    .says(view::Live::By(fn() { Some(view::said(view::Role::Button, label=label())) }))
+    .on_press(press)
+    .ground(view::Live::By(fn() { if b.pressed() { 0x4E5361FFL } else if b.pointed() { 0x444854FFL } else { 0x353841FFL } }))
+    .edge(view::Live::Is((1.0, 0xFFFFFF1CL)))
+    let _ = b.box(fn(t) {
+      let _ = t
+      .words(view::Live::By(label), look=view::WordsLook::{ ..view::words_plain, size: 11.5, weight: 500, line: 15.0, wrap: false })
+      .ink(view::Live::Is(set_ink))
+    })
+  })
+}
+
+fn key_box(parent : view::View) -> Unit {
+  let words = fn() {
+    if recording.get() {
+      "按下快捷键…"
+    } else {
+      let _ = conf()
+      hotkey_shown()
+    }
+  }
+  let _ = parent.box(fn(b) {
+    let _ = b
+    .width(view::Live::Is(Some(150.0)))
+    .height(view::Live::Is(Some(26.0)))
+    .radius(view::Live::Is(6.0))
+    .shrink(view::Live::Is(0.0))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .lies_along(view::Live::Is(view::Lies::Middle))
+    .presses(view::Live::Is(true))
+    .cursor(view::Live::Is(Some(view::Cursor::Hand)))
+    .says(view::Live::By(fn() { Some(view::said(view::Role::Button, label=words())) }))
+    .on_press(fn() { record_key() })
+    .edge(view::Live::By(fn() { (1.0, if recording.get() { set_accent } else { 0xFFFFFF24L }) }))
+    .ground(view::Live::By(fn() {
+      if recording.get() {
+        0x17324FFFL
+      } else if b.pointed() {
+        0x2B2E36FFL
+      } else {
+        0x131417FFL
+      }
+    }))
+    let _ = b.box(fn(t) {
+      let _ = t
+      .words(view::Live::By(words), look=view::WordsLook::{ ..view::words_plain, size: 12.0, weight: 500, line: 16.0, wrap: false })
+      .ink(view::Live::By(fn() { if recording.get() { 0x8CC8FFFFL } else { set_ink } }))
+    })
+  })
+}
+
+// A line of words to type in, `w` points wide: shows `now()` as it opens; `kept` told its words as they are typed
+// (each edit), so the settings change as the person types.
+fn text_box(parent : view::View, w : Double, now : () -> String, hint : String, secret : Bool, kept : (String) -> Unit) -> Unit {
+  let f = ui::Field::new(text=signals::untracked(now))
+  let _ = parent.box(fn(b) {
+    let _ = b
+    .width(view::Live::Is(Some(w)))
+    .min_height(view::Live::Is(Some(26.0)))
+    .radius(view::Live::Is(6.0))
+    .shrink(view::Live::Is(0.0))
+    .padding(view::Live::Is((8.0, 4.0, 8.0, 4.0)))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .ground(view::Live::Is(0x131417FFL))
+    .edge(view::Live::Is((1.0, 0xFFFFFF24L)))
+    let _ = ui::field(
+      b,
+      f,
+      placeholder=hint,
+      font_size=12.0,
+      line=16.0,
+      max_lines=1,
+      color=set_ink,
+      placeholder_color=0x6C717CFFL,
+      caret_color=set_accent,
+      enter_sends=true,
+      secret=secret,
+      submitted=fn(_) { () },
+      edited=kept,
+    )
+  })
+}
+
+fn mix_ink(a : Int64, b : Int64, t : Double) -> Int64 {
+  let k = if t < 0.0 { 0.0 } else if t > 1.0 { 1.0 } else { t }
+  let ch = fn(sh : Int) {
+    let x = ((a >> sh) & 0xFFL).to_double()
+    let y = ((b >> sh) & 0xFFL).to_double()
+    (x + (y - x) * k).round().to_int64() & 0xFFL
+  }
+  (ch(24) << 24) | (ch(16) << 16) | (ch(8) << 8) | ch(0)
+}
