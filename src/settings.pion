@@ -22,7 +22,7 @@ let conf_rev : signals::Signal[Int] = signals::signal(0)
 
 let settings_tab : signals::Signal[Int] = signals::signal(0)
 
-let settings_tabs : Array[String] = ["常规", "翻译服务", "缓存", "高级"]
+let settings_tabs : Array[String] = ["常规", "翻译服务", "缓存"]
 
 let recording : signals::Signal[Bool] = signals::signal(false)
 
@@ -55,7 +55,6 @@ fn open_settings() -> Unit {
     "0" => settings_tab.set(0)
     "1" => settings_tab.set(1)
     "2" => settings_tab.set(2)
-    "3" => settings_tab.set(3)
     _ => ()
   }
   if gl_test_run() == 1 {
@@ -91,6 +90,10 @@ fn change(f : (Config) -> Config) -> Unit {
 fn hotkey_now() -> Unit {
   match parse_hotkey(config.v.hotkey) {
     Some((m, vk)) => hotkey_state.v = if gl_hotkey(m, vk) == 1 { 0 } else { 1 }
+    None if no_hotkey(config.v.hotkey) => {
+      let _ = gl_hotkey(0, 0)
+      hotkey_state.v = 3
+    }
     None => {
       let _ = gl_hotkey(0, 0)
       hotkey_state.v = 2
@@ -121,6 +124,10 @@ fn key_pressed(how : String, mods : Int, vk : Int) -> Unit {
     return
   }
   recording.set(false)
+  if how == "clear" {
+    clear_key()
+    return
+  }
   if how != "key" {
     hotkey_now()
     return
@@ -151,6 +158,18 @@ fn key_pressed(how : String, mods : Int, vk : Int) -> Unit {
   hotkey_state.v = 0
   conf_rev.set(conf_rev.untracked() + 1)
   refresh_menu()
+}
+
+fn clear_key() -> Unit {
+  if recording.untracked() {
+    let _ = gl_key_record(0)
+    recording.set(false)
+  }
+  key_trouble.set("")
+  log("settings: hotkey cleared")
+  config.v = Config::{ ..config.v, hotkey: "" }
+  save_config()
+  hotkey_now()
 }
 
 fn settings_closed() -> Unit {
@@ -225,7 +244,7 @@ fn settings_window(root : view::View) -> Unit {
       let _ = main.box(fn(viewport) {
         let _ = viewport.over(view::Live::Is(true)).scrolls(view::Scroll::new(), slop=ui::touch_slop(), bar=ui::tree_scroll_bar(), fn(page) {
           let _ = page.padding(view::Live::Is((18.0, 14.0, 18.0, 18.0)))
-          let pages : Array[(view::View) -> Unit] = [general_page, service_page, cache_page, advanced_page]
+          let pages : Array[(view::View) -> Unit] = [general_page, service_page, cache_page]
           for i, make in pages {
             let _ = page.box(fn(p) {
               let page_in = motion::NodeWay::new(if settings_tab.untracked() == i { 1.0 } else { 0.0 })
@@ -286,18 +305,19 @@ fn general_page(p : view::View) -> Unit {
       if t != "" {
         t
       } else if recording.get() {
-        "按下想用的组合键；Esc 取消"
+        "按下想用的组合键；Esc 取消，Backspace 清除"
       } else {
         let _ = conf()
         match hotkey_state.v {
           1 => "已被其他程序占用，点一下换一个"
           2 => "看不懂这个快捷键，点一下重新录"
+          3 => "未设置：用托盘菜单「翻译剪贴板中的文字」"
           _ => "选中文字后按它翻译"
         }
       }
     }, note_ink=fn() {
       let _ = conf()
-      if key_trouble.get() != "" || hotkey_state.v != 0 { set_warn } else { set_muted }
+      if key_trouble.get() != "" || hotkey_state.v == 1 || hotkey_state.v == 2 { set_warn } else { set_muted }
     })
     set_row(g, "开机时启动", fn(r) {
       switch(r, fn() {
@@ -432,18 +452,6 @@ fn cache_page(p : view::View) -> Unit {
       if n != "" { n } else { "保存在本机 %APPDATA%\\Glance\\cache.json" }
     })
   })
-}
-
-fn advanced_page(p : view::View) -> Unit {
-  set_group(p, "", fn(g) {
-    set_row(g, "配置文件", fn(r) {
-      small_button(r, fn() { "编辑" }, fn() { gl_edit_file(cstr(config_path())) })
-    }, note=fn() { "config.json：这里的设置都在里面，改完在托盘菜单选「重新加载配置」" })
-    set_row(g, "数据目录", fn(r) {
-      small_button(r, fn() { "打开" }, fn() { gl_open(cstr(text_of(gl_data_dir()))) })
-    }, note=fn() { "配置、缓存和日志" })
-  })
-  set_words(p, fn() { "Glance \{app_version}" }, 11.5, set_muted)
 }
 
 fn set_words(parent : view::View, text : () -> String, size : Double, ink : Int64, weight~ : Int = 400) -> Unit {
@@ -617,40 +625,87 @@ fn small_button(parent : view::View, label : () -> String, press : () -> Unit) -
 }
 
 fn key_box(parent : view::View) -> Unit {
+  let box_w = 150.0
+  let has = fn() {
+    let _ = conf()
+    !recording.get() && !no_hotkey(config.v.hotkey)
+  }
   let words = fn() {
     if recording.get() {
       "按下快捷键…"
     } else {
       let _ = conf()
-      hotkey_shown()
+      if no_hotkey(config.v.hotkey) { "点一下录制" } else { hotkey_shown() }
     }
   }
-  let _ = parent.box(fn(b) {
-    let _ = b
-    .width(view::Live::Is(Some(150.0)))
-    .height(view::Live::Is(Some(26.0)))
-    .radius(view::Live::Is(6.0))
-    .shrink(view::Live::Is(0.0))
-    .lines_up(view::Live::Is(Some(view::Along::Middle)))
-    .lies_along(view::Live::Is(view::Lies::Middle))
-    .presses(view::Live::Is(true))
-    .cursor(view::Live::Is(Some(view::Cursor::Hand)))
-    .says(view::Live::By(fn() { Some(view::said(view::Role::Button, label=words())) }))
-    .on_press(fn() { record_key() })
-    .edge(view::Live::By(fn() { (1.0, if recording.get() { set_accent } else { 0xFFFFFF24L }) }))
-    .ground(view::Live::By(fn() {
-      if recording.get() {
-        0x17324FFFL
-      } else if b.pointed() {
-        0x2B2E36FFL
-      } else {
-        0x131417FFL
-      }
-    }))
-    let _ = b.box(fn(t) {
-      let _ = t
-      .words(view::Live::By(words), look=view::WordsLook::{ ..view::words_plain, size: 12.0, weight: 500, line: 16.0, wrap: false })
-      .ink(view::Live::By(fn() { if recording.get() { 0x8CC8FFFFL } else { set_ink } }))
+  let _ = parent.box(fn(wrap) {
+    let _ = wrap.width(view::Live::Is(Some(box_w))).height(view::Live::Is(Some(26.0))).shrink(view::Live::Is(0.0))
+    let _ = wrap.box(fn(b) {
+      let _ = b
+      .width(view::Live::Is(Some(box_w)))
+      .height(view::Live::Is(Some(26.0)))
+      .padding(view::Live::By(fn() { if has() { (22.0, 0.0, 22.0, 0.0) } else { (10.0, 0.0, 10.0, 0.0) } }))
+      .radius(view::Live::Is(6.0))
+      .shrink(view::Live::Is(0.0))
+      .lines_up(view::Live::Is(Some(view::Along::Middle)))
+      .lies_along(view::Live::Is(view::Lies::Middle))
+      .presses(view::Live::Is(true))
+      .cursor(view::Live::Is(Some(view::Cursor::Hand)))
+      .says(view::Live::By(fn() { Some(view::said(view::Role::Button, label=words())) }))
+      .on_press(fn() { record_key() })
+      .edge(view::Live::By(fn() { (1.0, if recording.get() { set_accent } else { 0xFFFFFF24L }) }))
+      .ground(view::Live::By(fn() {
+        if recording.get() {
+          0x17324FFFL
+        } else if b.pointed() {
+          0x2B2E36FFL
+        } else {
+          0x131417FFL
+        }
+      }))
+      let _ = b.box(fn(t) {
+        let _ = t
+        .words(view::Live::By(words), look=view::WordsLook::{ ..view::words_plain, size: 12.0, weight: 500, line: 16.0, wrap: false })
+        .ink(view::Live::By(fn() {
+          if recording.get() {
+            0x8CC8FFFFL
+          } else if has() {
+            set_ink
+          } else {
+            set_muted
+          }
+        }))
+      })
+    })
+    let _ = wrap.box(fn(x) {
+      let _ = x
+      .over(view::Live::Is(true))
+      .laid_nowhere(view::Live::By(fn() { !has() }))
+      .width(view::Live::Is(Some(18.0)))
+      .height(view::Live::Is(Some(18.0)))
+      .offset(view::Live::Is((box_w - 22.0, 4.0)))
+      .radius(view::Live::Is(9.0))
+      .shrink(view::Live::Is(0.0))
+      .lines_up(view::Live::Is(Some(view::Along::Middle)))
+      .lies_along(view::Live::Is(view::Lies::Middle))
+      .presses(view::Live::Is(true))
+      .cursor(view::Live::Is(Some(view::Cursor::Hand)))
+      .says(view::Live::Is(Some(view::said(view::Role::Button, label="清除快捷键"))))
+      .on_press(fn() { clear_key() })
+      .ground(view::Live::By(fn() {
+        if x.pressed() {
+          0xFFFFFF2CL
+        } else if x.pointed() {
+          0xFFFFFF1EL
+        } else {
+          0L
+        }
+      }))
+      let _ = x.box(fn(t) {
+        let _ = t
+        .words(view::Live::Is("×"), look=view::WordsLook::{ ..view::words_plain, size: 13.0, weight: 400, line: 16.0, wrap: false })
+        .ink(view::Live::By(fn() { if x.pointed() { set_ink } else { 0x7E8594FFL } }))
+      })
     })
   })
 }

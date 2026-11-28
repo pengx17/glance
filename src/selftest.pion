@@ -51,6 +51,8 @@ fn selftest() -> Int {
   check("hotkey two keys refused", parse_hotkey("Ctrl+A+B") == None)
   check("hotkey shown", hotkey_text(3, 0x54) == "Ctrl+Alt+T", got=hotkey_text(3, 0x54))
   // the settings window's pieces
+  check("no hotkey: empty parses as none", parse_hotkey("") == None && no_hotkey("") && no_hotkey("  ") && !no_hotkey("Ctrl+Alt+T"))
+  check("no hotkey kept in the file", (match parse_config(config_text(Config::{ ..default_config(), hotkey: "" })) { Ok(v) => v.hotkey == "", _ => false }))
   check("recorded key round trip", parse_hotkey(hotkey_text(10, 0x47)) == Some((10, 0x47)), got=hotkey_text(10, 0x47))
   check("recorded arrow key not taken", parse_hotkey(hotkey_text(3, 0x25)) == None, got=hotkey_text(3, 0x25))
   check("language picked", lang_at(lang_choices, "EN") == 2 && lang_names(lang_choices, "en").length() == 5)

@@ -98,6 +98,10 @@ fn apply_settings(wrong : String, starting : Bool) -> Unit {
     problems.push(wrong + "，先用默认设置。")
   }
   match parse_hotkey(c.hotkey) {
+    None if no_hotkey(c.hotkey) => {
+      gl_hotkey(0, 0) |> ignore
+      hotkey_state.v = 3
+    }
     None => {
       gl_hotkey(0, 0) |> ignore
       hotkey_state.v = 2
@@ -119,8 +123,12 @@ fn apply_settings(wrong : String, starting : Bool) -> Unit {
   if problems.length() > 0 {
     note("Glance", problems.join("\n"))
   } else if !starting {
-    note("Glance", "配置已重新加载：\{hotkey_shown()} 翻译选中的文字。")
+    note("Glance", if hotkey_state.v == 3 { "配置已重新加载。没有设置快捷键：复制文字后用托盘菜单「翻译剪贴板中的文字」。" } else { "配置已重新加载：\{hotkey_shown()} 翻译选中的文字。" })
   }
+}
+
+fn no_hotkey(s : String) -> Bool {
+  s.trim() == ""
 }
 
 fn hotkey_shown() -> String {
@@ -137,6 +145,7 @@ fn refresh_menu() -> Unit {
   let head = match hotkey_state.v {
     0 => "title\tGlance · \{hotkey_shown()} 翻译选中文字\tg"
     1 => "settings\t快捷键 \{hotkey_shown()} 被占用，点此修改\td"
+    3 => "title\tGlance · 未设置快捷键\tg"
     _ => "settings\t快捷键设置有误，点此修改\td"
   }
   let lines = [
@@ -158,7 +167,7 @@ fn refresh_menu() -> Unit {
     "quit\t退出\t",
   ]
   gl_set_menu(mbt_compat::utf8_encode(lines.join("\n")))
-  gl_tray_tip(cstr("Glance — \{hotkey_shown()} 翻译选中文字"))
+  gl_tray_tip(cstr(if hotkey_state.v == 3 { "Glance — 未设置快捷键" } else { "Glance — \{hotkey_shown()} 翻译选中文字" }))
 }
 
 // ---- what the native side told ----
@@ -223,7 +232,7 @@ fn told(json : String, bytes : Option[Bytes]) -> Unit {
       own_popup()
       log("popup window \{if popup_owned.v { "made" } else { "not there yet" }}")
     }
-    "again" => note("Glance", "已经在运行：选中文字后按 \{hotkey_shown()} 翻译。")
+    "again" => note("Glance", if hotkey_state.v == 3 { "已经在运行：没有设置快捷键，复制文字后用托盘菜单「翻译剪贴板中的文字」翻译。" } else { "已经在运行：选中文字后按 \{hotkey_shown()} 翻译。" })
     "menu" => menu_chosen(jtext(o, "item", ""))
     "key-pressed" => key_pressed(jtext(o, "how", ""), jint(o, "mods", 0), jint(o, "vk", 0))
     _ => ()
@@ -262,7 +271,7 @@ fn grabbed(o : mbt_compat::OrderedMap[String, mbt_compat::MbtJson], bytes : Opti
           "keys-held" => "松开快捷键后再试一次。"
           "clipboard-too-big" => "剪贴板里的内容太大（超过 256 MB），为了不弄丢它，Glance 没有去复制选中的文字。"
           "clipboard-busy" => "剪贴板正被别的程序占着，没能复制选中的文字，稍后再试一次。"
-          _ => "没有读到选中的文字：先选中一段文字，再按 \{hotkey_shown()}。"
+          _ => if hotkey_state.v == 3 { "没有读到选中的文字：先选中一段文字再试。" } else { "没有读到选中的文字：先选中一段文字，再按 \{hotkey_shown()}。" }
         })
   }
 }

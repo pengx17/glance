@@ -8,7 +8,10 @@ param(
   [switch]$Force,
   # (its windows kept off the screens and photographed with PrintWindow: nothing shows, so no one need be away; the
   # popup's acrylic, the system's, is not in such a photograph)
-  [switch]$Offscreen
+  [switch]$Offscreen,
+  # (the shortcut the test run's settings name: "" none)
+  [string]$Hotkey = "Ctrl+Alt+T",
+  [string]$Tag = ""
 )
 # A test run of the build beside the person's own Glance (GLANCE_TEST_ID: its own name, no icon, no shortcut; its own
 # settings in GLANCE_DATA_DIR), looked at without touching the keyboard or the mouse: the popup brought up by
@@ -54,12 +57,13 @@ if (-not $Force -and -not $Offscreen) {
   if ($idle -lt 30000) { throw "someone is using this machine (last input $idle ms ago): not looking now" }
   Log "no one at this machine for $([int]($idle / 1000)) s"
 }
+if ($Hotkey -eq "none") { $Hotkey = "" }
 $data = Join-Path $env:TEMP "glance-look"
 New-Item -ItemType Directory -Force $data | Out-Null
 Remove-Item "$data\cache.json" -ErrorAction SilentlyContinue
 Remove-Item "$data\glance.log" -ErrorAction SilentlyContinue
 @"
-{ "provider": "$Provider", "cache": false, "deepseek": { "api_key_env": "DEEPSEEK_API_KEY", "api_key": "" } }
+{ "provider": "$Provider", "hotkey": "$Hotkey", "cache": false, "deepseek": { "api_key_env": "DEEPSEEK_API_KEY", "api_key": "" } }
 "@ | Set-Content -Encoding UTF8 "$data\config.json"
 $env:GLANCE_TEST_ID = "look"
 $env:GLANCE_DATA_DIR = $data
@@ -157,7 +161,7 @@ try {
     }
   }
   if ($Phase -in "settings", "all") {
-    for ($tab = 0; $tab -lt 4; $tab++) {
+    for ($tab = 0; $tab -lt 3; $tab++) {
       $env:GLANCE_SETTINGS_TAB = "$tab"
       $p = Start-Test @("--settings")
       Start-Sleep -Milliseconds 800
@@ -165,7 +169,7 @@ try {
       foreach ($h in [L]::Of([uint32]$p.Id)) {
         $r = New-Object L+RECT; [void][L]::GetWindowRect($h, [ref]$r)
         Log ("window {0} '{1}' {2},{3} {4}x{5}" -f $h, [L]::Title($h), $r.Left, $r.Top, ($r.Right - $r.Left), ($r.Bottom - $r.Top))
-        if (($r.Right - $r.Left) -gt 600 -and ($r.Bottom - $r.Top) -gt 400) { Shot-Window "settings-$tab.png" $h; $found = $true }
+        if (($r.Right - $r.Left) -gt 600 -and ($r.Bottom - $r.Top) -gt 400) { Shot-Window "settings-$tab$Tag.png" $h; $found = $true }
       }
       if (-not $found) { Log "settings window not found (tab $tab)" }
       Stop-Test $p
