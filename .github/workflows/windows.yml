@@ -41,13 +41,6 @@ jobs:
           ref: b54d6514430267c7682e1b37efa8f0986587219b
           path: invar
 
-      - name: Checkout pion-packages
-        uses: actions/checkout@v4
-        with:
-          repository: AFK-surf/pion-packages
-          ref: 98ea7a9391d73263891b271542c1094a9d067de1
-          path: pion-packages
-
       - name: Checkout pion
         uses: actions/checkout@v4
         with:

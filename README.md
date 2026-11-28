@@ -82,7 +82,7 @@ Password fields are never read. Apps running as administrator can't be read from
 
 ## Build
 
-You need Windows 10/11 x64, Visual Studio 2022 with C++ desktop development, clang (LLVM or [llvm-mingw](https://github.com/mstorsjo/llvm-mingw)), and a `pionc` built from [Pion](https://github.com/AFK-surf/pion). Check out [Invar](https://github.com/AFK-surf/invar) and [pion-packages](https://github.com/AFK-surf/pion-packages) next to this repository, at the commits pinned in `.github/workflows/windows.yml`, and fetch the WebView2 SDK once with `sh ../invar/packages/host/tools/fetch-webview2.sh`.
+You need Windows 10/11 x64, Visual Studio 2022 with C++ desktop development, clang (LLVM or [llvm-mingw](https://github.com/mstorsjo/llvm-mingw)), and a `pionc` built from [Pion](https://github.com/AFK-surf/pion). Check out [Invar](https://github.com/AFK-surf/invar) next to this repository, at the commit pinned in `.github/workflows/windows.yml` (build `pionc` from the Pion commit pinned there too), and fetch the WebView2 SDK once with `sh ../invar/packages/host/tools/fetch-webview2.sh`.
 
 ```powershell
 $env:PIONC = "..\pion\out\pionc_release.exe"

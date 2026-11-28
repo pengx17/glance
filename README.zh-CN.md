@@ -82,7 +82,7 @@ powershell -ExecutionPolicy Bypass -File scripts\uninstall.ps1   # 加 -Purge �
 
 ## 编译
 
-需要 Windows 10/11 x64、Visual Studio 2022（装「使用 C++ 的桌面开发」）、clang（LLVM 或 [llvm-mingw](https://github.com/mstorsjo/llvm-mingw)），以及用 [Pion](https://github.com/AFK-surf/pion) 编出来的 `pionc`。把 [Invar](https://github.com/AFK-surf/invar) 和 [pion-packages](https://github.com/AFK-surf/pion-packages) 检出到本仓库旁边，版本用 `.github/workflows/windows.yml` 里钉的提交；再运行一次 `sh ../invar/packages/host/tools/fetch-webview2.sh` 拉取 WebView2 SDK。
+需要 Windows 10/11 x64、Visual Studio 2022（装「使用 C++ 的桌面开发」）、clang（LLVM 或 [llvm-mingw](https://github.com/mstorsjo/llvm-mingw)），以及用 [Pion](https://github.com/AFK-surf/pion) 编出来的 `pionc`。把 [Invar](https://github.com/AFK-surf/invar) 检出到本仓库旁边，版本用 `.github/workflows/windows.yml` 里钉的提交（`pionc` 也用那里钉的 Pion 提交编）；再运行一次 `sh ../invar/packages/host/tools/fetch-webview2.sh` 拉取 WebView2 SDK。
 
 ```powershell
 $env:PIONC = "..\pion\out\pionc_release.exe"
