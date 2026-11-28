@@ -46,7 +46,7 @@ fn Cache::get(self : Cache, key : String) -> Option[CacheItem] {
 fn Cache::put(self : Cache, key : String, text : String, src : String) -> Unit {
   self.clock = self.clock + 1
   self.items.set(key, CacheItem::{ text: text, src: src, used: self.clock })
-  while self.items.length() > self.most {
+  while self.items.keys().length() > self.most {
     let mut oldest = ""
     let mut at = 0x7FFFFFFF
     for k in self.items.keys() {

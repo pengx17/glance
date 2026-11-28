@@ -357,3 +357,19 @@ fn lower(s : String) -> String {
 fn replace_all(s : String, old : String, by : String) -> String {
   s.replace(old, by)
 }
+
+fn trim_start_spaces(s : String) -> String {
+  let mut i = 0
+  while i < s.length() && s.code_unit_at(i) == 0x20 {
+    i += 1
+  }
+  if i == 0 { s } else { s.view(i, s.length()).to_string() }
+}
+
+fn repeat_text(s : String, n : Int) -> String {
+  let sb = StringBuilder::new()
+  for _ in 0..<n {
+    sb.write_string(s)
+  }
+  sb.to_string()
+}

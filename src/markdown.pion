@@ -425,7 +425,7 @@ fn md_shaped(md : String) -> Bool {
     return true
   }
   for line in md.split("\n") {
-    let l = mbt_compat::str_trim_start(line, chars=" ")
+    let l = trim_start_spaces(line)
     if l.starts_with("- ") || l.starts_with("#") || l.starts_with("> ") {
       return true
     }

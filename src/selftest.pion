@@ -63,7 +63,7 @@ fn selftest() -> Int {
   check("clean CRLF and blanks", clean_text("  a\r\nb\r c \u{3000}") == "a\nb\n c")
   let (short, n1) = cut_text("abc", 5)
   check("cut short", short == "abc" && n1 == 3)
-  let long = mbt_compat::str_repeat("a", 4000)
+  let long = repeat_text("a", 4000)
   let (cut, n2) = cut_text(long, 3000)
   check("cut long", char_count(cut) == 3000 && n2 == 4000, got="\{char_count(cut)} of \{n2}")
   let (emoji, n3) = cut_text("😀😀😀", 2)
@@ -119,7 +119,7 @@ fn selftest() -> Int {
   check("google empty", parse_google("[[],null,\"en\"]") is .Failed(_))
   // MyMemory
   check("mymemory request", (match mymemory_request("Hello", "zh-CN") { Some(v) if (v.verb == "GET") => true, _ => false }))
-  check("mymemory refuses long", mymemory_request(mbt_compat::str_repeat("a", 500), "zh-CN") is None)
+  check("mymemory refuses long", mymemory_request(repeat_text("a", 500), "zh-CN") is None)
   let mm = "{\"responseData\":{\"translatedText\":\"你好\",\"match\":1},\"responseStatus\":200}"
   check("mymemory answer", parse_mymemory(mm) == Done("你好", ""), got=show_answer(parse_mymemory(mm)))
   check("mymemory quota", parse_mymemory("{\"responseData\":{\"translatedText\":\"MYMEMORY WARNING: YOU USED ALL\"},\"responseStatus\":200}") is .Failed(_))
@@ -164,7 +164,7 @@ fn selftest() -> Int {
   check("cache lets the least used go", c.get("b") is None && c.get("a") is Some(_) && c.get("c") is Some(_))
   let c2 = Cache::new(5)
   c2.read(c.to_text())
-  check("cache file round trip", (match c2.get("a") { Some(v) if (v.text == "A") => true, _ => false }) && c2.get("c") is Some(_) && c2.items.length() == 2)
+  check("cache file round trip", (match c2.get("a") { Some(v) if (v.text == "A") => true, _ => false }) && c2.get("c") is Some(_) && c2.items.keys().length() == 2)
   // the settings
   check("settings default round trip", parse_config(config_text(d)) == Ok(d))
   check("settings partial", (match parse_config("{\"hotkey\":\"Alt+Q\",\"cache\":false}") { Ok(v) if (v.hotkey == "Alt+Q" && v.cache == false && v.provider == "google") => true, _ => false }))
