@@ -724,7 +724,7 @@ fn text_box(parent : view::View, w : Double, now : () -> String, hint : String, 
     .lines_up(view::Live::Is(Some(view::Along::Middle)))
     .ground(view::Live::Is(0x131417FFL))
     .edge(view::Live::Is((1.0, 0xFFFFFF24L)))
-    let _ = ui::field(
+    let node = ui::field(
       b,
       f,
       placeholder=hint,
@@ -739,6 +739,7 @@ fn text_box(parent : view::View, w : Double, now : () -> String, hint : String, 
       submitted=fn(_) { () },
       edited=kept,
     )
+    let _ = node.fills_across(view::Live::Is(true))
   })
 }
 
