@@ -4,13 +4,15 @@ version = "0.2.0"
 license = "MIT"
 
 [dependencies]
+codec = { path = "../invar/packages/codec" }
+collections = { path = "../invar/packages/collections" }
 host = { path = "../invar/packages/host" }
 hostapi = { path = "../invar/packages/hostapi" }
-mbt_compat = { path = "../invar/packages/mbt_compat" }
 motion = { path = "../invar/packages/motion" }
 signals = { path = "../invar/packages/signals" }
 text = { path = "../invar/packages/text" }
 ui = { path = "../invar/packages/ui" }
+utf16 = { path = "../invar/packages/utf16" }
 view = { path = "../invar/packages/view" }
 
 [link.windows]

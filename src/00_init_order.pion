@@ -1,4 +1,4 @@
-import "mbt_compat"
+import "signals"
 import "signals"
 import "ui"
 import "view"
@@ -7,7 +7,7 @@ import "view"
 let cache : Cache = Cache::new(300)
 
 // origin: config.mbt:56:1:28:40
-let config : mbt_compat::Ref[Config] = mbt_compat::ref_new(default_config())
+let config : signals::Ref[Config] = signals::ref_new(default_config())
 
 // origin: config.mbt:176:1:21:21
 let mod_alt : Int = 1
@@ -22,16 +22,16 @@ let mod_shift : Int = 4
 let mod_win : Int = 8
 
 // origin: main.mbt:75:1:31:43
-let hotkey_state : mbt_compat::Ref[Int] = mbt_compat::ref_new(0)
+let hotkey_state : signals::Ref[Int] = signals::ref_new(0)
 
 // origin: main.mbt:172:1:23:42
-let job : mbt_compat::Ref[Option[Job]] = mbt_compat::ref_new(Option::None)
+let job : signals::Ref[Option[Job]] = signals::ref_new(Option::None)
 
 // origin: main.mbt:175:1:27:39
-let http_seq : mbt_compat::Ref[Int] = mbt_compat::ref_new(0)
+let http_seq : signals::Ref[Int] = signals::ref_new(0)
 
 // origin: main.mbt:179:1:33:45
-let dismissed_upto : mbt_compat::Ref[Int] = mbt_compat::ref_new(0)
+let dismissed_upto : signals::Ref[Int] = signals::ref_new(0)
 
 // origin: popup.mbt:23:1:41:41
 let pop_src : signals::Signal[String] = signals::signal("")
@@ -49,13 +49,13 @@ let pop_kind : signals::Signal[Int] = signals::signal(0)
 let caret_on : signals::Signal[Bool] = signals::signal(true)
 
 // origin: popup.mbt:45:1:32:44
-let rv_to : mbt_compat::Ref[Array[Char]] = mbt_compat::ref_new([])
+let rv_to : signals::Ref[Array[Char]] = signals::ref_new([])
 
 // origin: popup.mbt:48:1:34:46
-let rv_at : mbt_compat::Ref[Array[Double]] = mbt_compat::ref_new([])
+let rv_at : signals::Ref[Array[Double]] = signals::ref_new([])
 
 // origin: popup.mbt:52:1:28:40
-let rv_now : mbt_compat::Ref[Double] = mbt_compat::ref_new(0.0)
+let rv_now : signals::Ref[Double] = signals::ref_new(0.0)
 
 // origin: popup.mbt:56:1:37:37
 let rv_rev : signals::Signal[Int] = signals::signal(0)
@@ -67,25 +67,25 @@ let rv_any : signals::Signal[Bool] = signals::signal(false)
 let rv_done : signals::Signal[Bool] = signals::signal(true)
 
 // origin: popup.mbt:68:1:28:40
-let rv_typed : mbt_compat::Ref[Bool] = mbt_compat::ref_new(false)
+let rv_typed : signals::Ref[Bool] = signals::ref_new(false)
 
 // origin: popup.mbt:71:1:28:40
-let rv_ended : mbt_compat::Ref[Bool] = mbt_compat::ref_new(true)
+let rv_ended : signals::Ref[Bool] = signals::ref_new(true)
 
 // origin: popup.mbt:75:1:28:40
-let rv_gap : mbt_compat::Ref[Double] = mbt_compat::ref_new(100.0)
+let rv_gap : signals::Ref[Double] = signals::ref_new(100.0)
 
 // origin: popup.mbt:78:1:32:44
-let rv_came_at : mbt_compat::Ref[Double] = mbt_compat::ref_new(-1.0)
+let rv_came_at : signals::Ref[Double] = signals::ref_new(-1.0)
 
 // origin: popup.mbt:83:1:31:43
-let rv_credit : mbt_compat::Ref[Double] = mbt_compat::ref_new(0.0)
+let rv_credit : signals::Ref[Double] = signals::ref_new(0.0)
 
 // origin: popup.mbt:86:1:32:44
-let rv_step_at : mbt_compat::Ref[Double] = mbt_compat::ref_new(0.0)
+let rv_step_at : signals::Ref[Double] = signals::ref_new(0.0)
 
 // origin: popup.mbt:89:1:31:43
-let rv_stepping : mbt_compat::Ref[Bool] = mbt_compat::ref_new(false)
+let rv_stepping : signals::Ref[Bool] = signals::ref_new(false)
 
 // origin: popup.mbt:93:1:24:24
 let fade_ms : Double = 220.0
@@ -94,7 +94,7 @@ let fade_ms : Double = 220.0
 let step_ms : Double = 16.0
 
 // origin: popup.mbt:165:1:39:51
-let rv_blocks : mbt_compat::Ref[Array[MdBlock]] = mbt_compat::ref_new([])
+let rv_blocks : signals::Ref[Array[MdBlock]] = signals::ref_new([])
 
 // origin: popup.mbt:169:1:25:25
 let blocks_most : Int = 60
@@ -103,10 +103,10 @@ let blocks_most : Int = 60
 let pop_copied : signals::Signal[Bool] = signals::signal(false)
 
 // origin: popup.mbt:340:1:30:42
-let pop_full : mbt_compat::Ref[String] = mbt_compat::ref_new("")
+let pop_full : signals::Ref[String] = signals::ref_new("")
 
 // origin: popup.mbt:343:1:35:54
-let pop_card : mbt_compat::Ref[Option[view::View]] = mbt_compat::ref_new(Option::None)
+let pop_card : signals::Ref[Option[view::View]] = signals::ref_new(Option::None)
 
 // origin: popup.mbt:346:1:23:23
 let card_w : Double = 320.0
@@ -136,10 +136,10 @@ let ink_error : Int64 = 0xFF9E95FFL
 let pop_anim : signals::Signal[(Int, Int)] = signals::signal((0, 0))
 
 // origin: popup.mbt:383:1:26:38
-let pop_up : mbt_compat::Ref[Bool] = mbt_compat::ref_new(false)
+let pop_up : signals::Ref[Bool] = signals::ref_new(false)
 
 // origin: popup.mbt:387:1:30:42
-let placed_side : mbt_compat::Ref[Int] = mbt_compat::ref_new(1)
+let placed_side : signals::Ref[Int] = signals::ref_new(1)
 
 // origin: popup.mbt:390:1:30:30
 let theme_kept : ui::Theme = ui::Theme::dark()
@@ -157,13 +157,13 @@ let src_h : signals::Signal[Double] = signals::signal(0.0)
 let text_h : signals::Signal[Double] = signals::signal(18.0)
 
 // origin: popup.mbt:540:1:36:55
-let src_inner : mbt_compat::Ref[Option[view::View]] = mbt_compat::ref_new(Option::None)
+let src_inner : signals::Ref[Option[view::View]] = signals::ref_new(Option::None)
 
 // origin: popup.mbt:543:1:35:54
-let text_box : mbt_compat::Ref[Option[view::View]] = mbt_compat::ref_new(Option::None)
+let text_box : signals::Ref[Option[view::View]] = signals::ref_new(Option::None)
 
 // origin: popup.mbt:546:1:37:56
-let text_inner : mbt_compat::Ref[Option[view::View]] = mbt_compat::ref_new(Option::None)
+let text_inner : signals::Ref[Option[view::View]] = signals::ref_new(Option::None)
 
 // origin: popup.mbt:568:1:33:33
 let src_scroll : view::Scroll = view::Scroll::plain()
@@ -172,17 +172,17 @@ let src_scroll : view::Scroll = view::Scroll::plain()
 let text_scroll : view::Scroll = view::Scroll::plain()
 
 // origin: popup.mbt:801:1:31:43
-let popup_owned : mbt_compat::Ref[Bool] = mbt_compat::ref_new(false)
+let popup_owned : signals::Ref[Bool] = signals::ref_new(false)
 
 // origin: popup.mbt:822:1:35:47
-let placed_at : mbt_compat::Ref[(Int, Int)] = mbt_compat::ref_new((0, 0))
+let placed_at : signals::Ref[(Int, Int)] = signals::ref_new((0, 0))
 
 // origin: popup.mbt:825:1:43:55
-let placed_size : mbt_compat::Ref[(Double, Double)] = mbt_compat::ref_new((0.0, 0.0))
+let placed_size : signals::Ref[(Double, Double)] = signals::ref_new((0.0, 0.0))
 
 // origin: selftest.mbt:7:1:25:37
-let failed : mbt_compat::Ref[Int] = mbt_compat::ref_new(0)
+let failed : signals::Ref[Int] = signals::ref_new(0)
 
 // origin: selftest.mbt:10:1:25:37
-let passed : mbt_compat::Ref[Int] = mbt_compat::ref_new(0)
+let passed : signals::Ref[Int] = signals::ref_new(0)
 

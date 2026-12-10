@@ -1,4 +1,5 @@
-import "mbt_compat"
+import "collections"
+import "utf16"
 
 // Translation services, each a pair of pure parts: what is asked of it (a request: method, URL, headers, body) and how
 // its answer is read. The run sends the request (http_win.c) and reads the answer here; nothing of the network is in
@@ -190,7 +191,7 @@ fn google_request(text : String, target : String) -> Request {
 }
 
 fn mymemory_request(text : String, target : String) -> Option[Request] {
-  if mbt_compat::utf8_encode(text).length() > 450 {
+  if utf16::encode_utf8(text).length() > 450 {
     return None
   }
   // (it names no language by itself: the words' own guessed, as it needs one)
@@ -411,7 +412,7 @@ fn Sse::feed(self : Sse, chunk : Bytes) -> String {
   for b in rest {
     self.pending.push(b)
   }
-  let text = mbt_compat::utf8_decode_lossy(mbt_compat::bytes_from_array(head))
+  let text = utf16::decode_utf8_lossy(collections::bytes_from_array(head))
   self.lines.write_string(text)
   let out = StringBuilder::new()
   for part in text.split("\n") {

@@ -1,4 +1,5 @@
-import "mbt_compat"
+import "signals"
+import "utf16"
 import "motion"
 import "signals"
 import "ui"
@@ -16,7 +17,7 @@ extern "C" fn gl_test_run() -> Int = "gl_test_run"
 
 extern "C" fn gl_next_quiet() -> Unit = "gl_next_quiet"
 
-let settings_wid : mbt_compat::Ref[Int] = mbt_compat::ref_new(0)
+let settings_wid : signals::Ref[Int] = signals::ref_new(0)
 
 let conf_rev : signals::Signal[Int] = signals::signal(0)
 
@@ -350,7 +351,7 @@ fn general_page(p : view::View) -> Unit {
     }, note=fn() { "例如选了简体中文，又选中了一段中文" })
     set_row(g, "最多翻译字数", fn(r) {
       text_box(r, 90.0, fn() { conf().max_chars.to_string() }, "3000", false, fn(s) {
-        match mbt_compat::str_try_parse_int(s.trim()) {
+        match utf16::parse_int(s.trim()) {
           Ok(n) if n >= 50 && n <= 20000 => change(fn(c) { Config::{ ..c, max_chars: n } })
           _ => ()
         }
@@ -462,7 +463,7 @@ fn set_words(parent : view::View, text : () -> String, size : Double, ink : Int6
   })
 }
 
-let set_card_rows : mbt_compat::Ref[Int] = mbt_compat::ref_new(0)
+let set_card_rows : signals::Ref[Int] = signals::ref_new(0)
 
 fn set_group(parent : view::View, title : String, make : (view::View) -> Unit) -> Unit {
   let _ = parent.box(fn(g) {

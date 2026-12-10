@@ -1,4 +1,5 @@
-import "mbt_compat"
+import "codec"
+import "utf16"
 
 // The settings: %APPDATA%\Glance\config.json, plain JSON the person edits (the icon's 编辑配置文件) and Glance reads
 // as it starts and as the icon's 重新加载配置 is chosen. A file that is not there is written with the defaults; a
@@ -79,7 +80,7 @@ fn config_text(c : Config) -> String {
   "}\n"
 }
 
-fn llm_of_json(j : Option[mbt_compat::MbtJson], d : Llm) -> Llm {
+fn llm_of_json(j : Option[codec::Json], d : Llm) -> Llm {
   match j {
     Some(Object(o)) => Llm::{
       base_url: jtext(o, "base_url", d.base_url),
@@ -150,7 +151,7 @@ fn load_config() -> String {
 }
 
 fn save_config() -> Unit {
-  if gl_write_file(cstr(config_path()), mbt_compat::utf8_encode(config_text(config.v))) != 1 {
+  if gl_write_file(cstr(config_path()), utf16::encode_utf8(config_text(config.v))) != 1 {
     log("config: not written")
   }
 }
@@ -190,7 +191,7 @@ fn key_vk(k : String) -> Int {
     }
   }
   if k.length() >= 2 && k.length() <= 3 && k.code_unit_at(0).to_int() == 0x66 {
-    let n = match mbt_compat::str_try_parse_int(after_first(k)) { Ok(n) => n, Err(_) => 0 }
+    let n = match utf16::parse_int(after_first(k)) { Ok(n) => n, Err(_) => 0 }
     if n >= 1 && n <= 24 {
       return 0x70 + n - 1
     }

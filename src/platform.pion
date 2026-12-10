@@ -1,4 +1,6 @@
-import "mbt_compat"
+import "collections"
+import "codec"
+import "utf16"
 
 // What Glance asks of the system, and nothing of its UI: one set of calls, answered on Windows by platform_win.c
 // (the run, the icon, the shortcut, the popup's window, files), grab_win.cpp (the selection read) and http_win.c (the
@@ -21,11 +23,11 @@ fn mb_take(p : Ptr) -> Bytes {
 }
 
 fn cstr(s : String) -> Bytes {
-  mbt_compat::utf8_encode(s + "\u{0}")
+  utf16::encode_utf8(s + "\u{0}")
 }
 
 fn text_of(b : Bytes) -> String {
-  mbt_compat::utf8_decode_lossy(b)
+  utf16::decode_utf8_lossy(b)
 }
 
 extern "C" fn c_gl_start(again : Int, text : Ptr) -> Int = "gl_start"
@@ -56,13 +58,13 @@ fn gl_print(text : Bytes) -> Unit {
 }
 
 fn say(line : String) -> Unit {
-  gl_print(mbt_compat::utf8_encode(line + "\n"))
+  gl_print(utf16::encode_utf8(line + "\n"))
 }
 
 extern "C" fn c_gl_log(line : Ptr) -> Unit = "gl_log"
 
 fn log(line : String) -> Unit {
-  let p = mb(mbt_compat::utf8_encode(line))
+  let p = mb(utf16::encode_utf8(line))
   c_gl_log(p)
   c_mb_decref(p)
 }
@@ -249,7 +251,7 @@ extern "C" fn gl_now_ms() -> Double = "gl_now_ms"
 fn numbers_of(s : String) -> Array[Int] {
   let out : Array[Int] = []
   for part in s.split(",") {
-    match mbt_compat::str_try_parse_int(part.trim()) {
+    match utf16::parse_int(part.trim()) {
       Ok(n) => out.push(n)
       Err(_) => out.push(0)
     }
@@ -257,31 +259,31 @@ fn numbers_of(s : String) -> Array[Int] {
   out
 }
 
-fn json_of(s : String) -> Option[mbt_compat::MbtJson] {
-  match mbt_compat::mbt_json_parse(s) {
+fn json_of(s : String) -> Option[codec::Json] {
+  match codec::parse_json(s) {
     Ok(j) => Some(j)
     Err(_) => None
   }
 }
 
-fn jtext(o : mbt_compat::OrderedMap[String, mbt_compat::MbtJson], k : String, or : String) -> String {
+fn jtext(o : collections::OrderedMap[String, codec::Json], k : String, or : String) -> String {
   match o.get(k) {
-    Some(mbt_compat::MbtJson::String(s)) => s
+    Some(codec::Json::String(s)) => s
     _ => or
   }
 }
 
-fn jint(o : mbt_compat::OrderedMap[String, mbt_compat::MbtJson], k : String, or : Int) -> Int {
+fn jint(o : collections::OrderedMap[String, codec::Json], k : String, or : Int) -> Int {
   match o.get(k) {
-    Some(mbt_compat::MbtJson::Number(v, _)) => v.to_int()
+    Some(codec::Json::Number(v, _)) => v.to_int()
     _ => or
   }
 }
 
-fn jbool(o : mbt_compat::OrderedMap[String, mbt_compat::MbtJson], k : String, or : Bool) -> Bool {
+fn jbool(o : collections::OrderedMap[String, codec::Json], k : String, or : Bool) -> Bool {
   match o.get(k) {
-    Some(mbt_compat::MbtJson::True) => true
-    Some(mbt_compat::MbtJson::False) => false
+    Some(codec::Json::True) => true
+    Some(codec::Json::False) => false
     _ => or
   }
 }
@@ -320,7 +322,7 @@ fn hex_digit(n : Int) -> Char {
 
 fn url_encode(s : String) -> String {
   let sb = StringBuilder::new()
-  let b = mbt_compat::utf8_encode(s)
+  let b = utf16::encode_utf8(s)
   for i in 0..<b.length() {
     let n = b[i].to_int()
     let plain = (n >= 0x30 && n <= 0x39) || (n >= 0x41 && n <= 0x5A) || (n >= 0x61 && n <= 0x7A) || n == 0x2D ||
@@ -339,19 +341,19 @@ fn url_encode(s : String) -> String {
 // ---- strings: Pion's are UTF-8, counted in bytes; the app counts and cuts characters ----
 
 fn chars(s : String) -> Array[Char] {
-  mbt_compat::str_scalars(s)
+  utf16::scalars(s)
 }
 
 fn str_of(cs : Array[Char]) -> String {
-  mbt_compat::str_from_char_array(cs)
+  utf16::from_chars(cs)
 }
 
 fn trim_chars(s : String, set : String) -> String {
-  mbt_compat::str_trim(s, chars=set)
+  utf16::trim(s, chars=set)
 }
 
 fn lower(s : String) -> String {
-  mbt_compat::str_to_lower(s)
+  utf16::to_lower(s)
 }
 
 fn replace_all(s : String, old : String, by : String) -> String {

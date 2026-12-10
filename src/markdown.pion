@@ -4,6 +4,8 @@
 // their marks hanging, headings, code blocks; `code` and **bold** within them. Each character the popup draws knows
 // where it is in the text (its `src`), so the typing (popup.mbt's reveal_*) shows and fades it in at its turn.
 
+import "utf16"
+
 // ---- HTML in, Markdown out ----
 
 fn html_fragment(html : String) -> String {
@@ -261,8 +263,8 @@ fn html_to_md(html : String) -> String {
         k = k + 1
       }
       let name = StringBuilder::new()
-      while k < j && (mbt_compat::char_is_ascii_alphabetic(cs[k]) || mbt_compat::char_is_ascii_digit(cs[k])) {
-        name.write_char(mbt_compat::char_to_ascii_lowercase(cs[k]))
+      while k < j && (utf16::is_ascii_alphabetic(cs[k]) || utf16::is_ascii_digit(cs[k])) {
+        name.write_char(utf16::char_to_ascii_lowercase(cs[k]))
         k = k + 1
       }
       md.tag(name.to_string(), closing)
@@ -358,7 +360,7 @@ fn md_tidy(s : String) -> String {
   let mut empties = 0
   let mut any = false
   for line in s.split("\n") {
-    let l = mbt_compat::str_trim_end(line, chars=" \t")
+    let l = utf16::trim_end(line, chars=" \t")
     if l == "" {
       empties = empties + 1
       continue
@@ -431,7 +433,7 @@ fn md_shaped(md : String) -> Bool {
     }
     let cs = chars(l)
     let mut k = 0
-    while k < cs.length() && mbt_compat::char_is_ascii_digit(cs[k]) {
+    while k < cs.length() && utf16::is_ascii_digit(cs[k]) {
       k = k + 1
     }
     if k > 0 && k + 1 < cs.length() && cs[k] == '.' && cs[k + 1] == ' ' {
@@ -508,7 +510,7 @@ fn md_blocks(text : String) -> Array[MdBlock] {
       let heading = h >= 1 && h <= 6 && s + h < e && cs[s + h] == ' '
       let bullet = e - s >= 2 && (cs[s] == '-' || cs[s] == '*' || cs[s] == '+') && cs[s + 1] == ' '
       let mut d = 0
-      while s + d < e && mbt_compat::char_is_ascii_digit(cs[s + d]) && d < 4 {
+      while s + d < e && utf16::is_ascii_digit(cs[s + d]) && d < 4 {
         d = d + 1
       }
       let numbered = d >= 1 && s + d + 1 < e && (cs[s + d] == '.' || cs[s + d] == ')') && cs[s + d + 1] == ' '

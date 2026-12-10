@@ -1,6 +1,8 @@
 import "host"
 import "hostapi"
-import "mbt_compat"
+import "codec"
+import "collections"
+import "utf16"
 import "ui"
 
 // Glance: the words selected in any program translated in a popup by the pointer, on
@@ -41,7 +43,7 @@ pub fn main(_world : World) -> Int {
     _ => 0
   }
   let given = if first == "--text" && args.length() > 1 { args[1] } else { "" }
-  if gl_start(again, mbt_compat::utf8_encode(given)) == 0 || again == 2 {
+  if gl_start(again, utf16::encode_utf8(given)) == 0 || again == 2 {
     return 0
   }
   let wrong = load_config()
@@ -62,7 +64,7 @@ pub fn main(_world : World) -> Int {
   }
   if given != "" {
     // (translated once the popup is there: told back on "gl" between frames, as a second run's words are)
-    gl_post_text(mbt_compat::utf8_encode(given))
+    gl_post_text(utf16::encode_utf8(given))
   }
   // (the popup made out of sight: it shows only once there is something in it; made the popup once its window is
   // there, as the first message between frames says)
@@ -166,7 +168,7 @@ fn refresh_menu() -> Unit {
     "-",
     "quit\t退出\t",
   ]
-  gl_set_menu(mbt_compat::utf8_encode(lines.join("\n")))
+  gl_set_menu(utf16::encode_utf8(lines.join("\n")))
   gl_tray_tip(cstr(if hotkey_state.v == 3 { "Glance — 未设置快捷键" } else { "Glance — \{hotkey_shown()} 翻译选中文字" }))
 }
 
@@ -239,7 +241,7 @@ fn told(json : String, bytes : Option[Bytes]) -> Unit {
   }
 }
 
-fn grabbed(o : mbt_compat::OrderedMap[String, mbt_compat::MbtJson], bytes : Option[Bytes]) -> Unit {
+fn grabbed(o : collections::OrderedMap[String, codec::Json], bytes : Option[Bytes]) -> Unit {
   let id = jint(o, "id", 0)
   let how = jtext(o, "how", "")
   let why = jtext(o, "why", "")
@@ -376,10 +378,10 @@ fn translate_words(x : Int, y : Int, raw : String, how : String) -> Unit {
 }
 
 fn send(id : Int, r : Request) -> Unit {
-  gl_http(id, cstr(r.verb), cstr(r.url), cstr(r.headers), mbt_compat::utf8_encode(r.body), r.timeout, if r.stream { 1 } else { 0 })
+  gl_http(id, cstr(r.verb), cstr(r.url), cstr(r.headers), utf16::encode_utf8(r.body), r.timeout, if r.stream { 1 } else { 0 })
 }
 
-fn answered(o : mbt_compat::OrderedMap[String, mbt_compat::MbtJson], body : String) -> Unit {
+fn answered(o : collections::OrderedMap[String, codec::Json], body : String) -> Unit {
   let id = jint(o, "id", 0)
   let status = jint(o, "status", 0)
   let err = jtext(o, "err", "")
