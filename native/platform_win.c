@@ -582,6 +582,13 @@ static LRESULT CALLBACK popup_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_
     case WM_MOUSEACTIVATE:
       // (a click in it never takes the keyboard from the program the words were read in)
       return MA_NOACTIVATE;
+    case WM_MOUSEWHEEL: {
+      // Invar's host scrolls a notch 3 lines of 33pt, a browser page's step, too far for a card 300pt tall. A mouse's
+      // notch is a whole multiple of WHEEL_DELTA; a precision touchpad's finer steps are passed on as they are.
+      short d = GET_WHEEL_DELTA_WPARAM(wp);
+      if (d != 0 && d % WHEEL_DELTA == 0) wp = MAKEWPARAM(GET_KEYSTATE_WPARAM(wp), (WORD)(short)(d / 2));
+      break;
+    }
     case WM_DPICHANGED:
       // (moved onto a monitor of another scale: the place given kept, the app lays itself out at the new scale)
       InvalidateRect(h, NULL, FALSE);

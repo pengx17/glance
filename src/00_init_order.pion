@@ -166,10 +166,10 @@ let text_box : signals::Ref[Option[view::View]] = signals::ref_new(Option::None)
 let text_inner : signals::Ref[Option[view::View]] = signals::ref_new(Option::None)
 
 // origin: popup.mbt:568:1:33:33
-let src_scroll : view::Scroll = view::Scroll::plain()
+let src_scroll : view::Scroll = view::Scroll::new()
 
 // origin: popup.mbt:571:1:34:34
-let text_scroll : view::Scroll = view::Scroll::plain()
+let text_scroll : view::Scroll = view::Scroll::new()
 
 // origin: popup.mbt:801:1:31:43
 let popup_owned : signals::Ref[Bool] = signals::ref_new(false)
