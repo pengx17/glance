@@ -296,6 +296,8 @@ static void key(INPUT *in, WORD vk, DWORD up) {
 // Ctrl+C sent to `fg`, the words it copied read (and, where `html` is given, what it copied as HTML: the clipboard's
 // "HTML Format", UTF-8, malloc'd, its length in `hlen`), the clipboard given back: 1 read, 0 nothing copied, -1 not
 // tried (`why` says).
+static int grab_id;
+
 static int clip_read(HWND fg, WBuf *out, const char **why, char **html = NULL, int *hlen = NULL) {
   for (int i = 0; i < 100 && modifiers_down(); i++) Sleep(10);
   if (modifiers_down()) {
@@ -327,6 +329,12 @@ static int clip_read(HWND fg, WBuf *out, const char **why, char **html = NULL, i
     if (GetClipboardSequenceNumber() != seq0) {
       changed = 1;
       break;
+    }
+    // (most programs copy within 100 ms: past 250 the app may show what it last showed, while this waits on)
+    if (i == 25) {
+      char slow[64];
+      snprintf(slow, sizeof slow, "{\"do\":\"grab-slow\",\"id\":%d}", grab_id);
+      gl_tell(slow, NULL, 0);
     }
   }
   if (!changed) {
@@ -473,6 +481,7 @@ static volatile LONG grab_busy;
 static DWORD WINAPI grab_main(void *arg) {
   Grab g = *(Grab *)arg;
   free(arg);
+  grab_id = g.id;
   double t0 = gl_now_ms();
   CoInitializeEx(NULL, COINIT_MULTITHREADED);
   wchar_t cls[128] = {0}, exe[MAX_PATH] = {0};

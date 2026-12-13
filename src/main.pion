@@ -204,6 +204,7 @@ fn told(json : String, bytes : Option[Bytes]) -> Unit {
   }
   match what {
     "grabbed" => grabbed(o, bytes)
+    "grab-slow" => grab_slow(jint(o, "id", 0))
     "text" => {
       gl_session_begin()
       translate_words(jint(o, "x", 0), jint(o, "y", 0), words, "arg")
@@ -281,6 +282,17 @@ fn grabbed(o : collections::OrderedMap[String, codec::Json], bytes : Option[Byte
           "clipboard-busy" => "剪贴板正被别的程序占着，没能复制选中的文字，稍后再试一次。"
           _ => if hotkey_state.v == 3 { "没有读到选中的文字：先选中一段文字再试。" } else { "没有读到选中的文字：先选中一段文字，再按 \{hotkey_shown()}。" }
         })
+  }
+}
+
+// Nothing copied yet a quarter second after Ctrl+C: most likely nothing is selected, so the last result is shown now
+// rather than when the wait ends; words that come after all replace it.
+fn grab_slow(id : Int) -> Unit {
+  if id <= dismissed_upto.v || job.v is Some(_) {
+    return
+  }
+  if last_shown.v is Some(l) {
+    show_card(0, l.0, l.1, l.2, l.3)
   }
 }
 
