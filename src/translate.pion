@@ -157,16 +157,29 @@ fn clean_text(s : String) -> String {
   trim_chars(s.replace("\r\n", "\n").replace("\r", "\n").replace("\u{0}", ""), " \t\n\u{3000}\u{a0}")
 }
 
+fn counted(c : Char) -> Bool {
+  !(c == ' ' || c == '\n' || c == '\t' || c == '\u{a0}' || c == '\u{3000}' || c == '*' || c == '`' || c == '#' || c == '>')
+}
+
+// Counts only the words: blanks and Markdown's marks are free, so a page copied as Markdown is not cut sooner.
 fn cut_text(s : String, most : Int) -> (String, Int) {
   let sb = StringBuilder::new()
   let mut n = 0
   for c in chars(s) {
-    if n < most {
+    let w = counted(c)
+    if w {
+      n = n + 1
+    }
+    if n <= most {
       sb.write_char(c)
     }
-    n = n + 1
   }
   (sb.to_string(), n)
+}
+
+// Google's free endpoint refuses long requests: it stays at 5000 whatever max_chars says.
+fn char_limit(c : Config) -> Int {
+  if c.provider == "google" && c.max_chars > 5000 { 5000 } else { c.max_chars }
 }
 
 fn char_count(s : String) -> Int {

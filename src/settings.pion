@@ -350,7 +350,7 @@ fn general_page(p : view::View) -> Unit {
       })
     }, note=fn() { "例如选了简体中文，又选中了一段中文" })
     set_row(g, "最多翻译字数", fn(r) {
-      text_box(r, 90.0, fn() { conf().max_chars.to_string() }, "3000", false, fn(s) {
+      text_box(r, 90.0, fn() { conf().max_chars.to_string() }, "20000", false, fn(s) {
         match utf16::parse_int(s.trim()) {
           Ok(n) if n >= 50 && n <= 20000 => change(fn(c) { Config::{ ..c, max_chars: n } })
           _ => ()

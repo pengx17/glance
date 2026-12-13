@@ -32,7 +32,7 @@ fn default_config() -> Config {
     provider: "google",
     target: "zh-CN",
     target_alt: "en",
-    max_chars: 3000,
+    max_chars: 20000,
     cache: true,
     fallback: "mymemory",
     openai: Llm::{

@@ -66,6 +66,8 @@ fn selftest() -> Int {
   let (short, n1) = cut_text("abc", 5)
   check("cut short", short == "abc" && n1 == 3)
   let long = repeat_text("a", 4000)
+  let (marked, n4) = cut_text("**a** `b`\n\n# c", 3)
+  check("cut counts words, not marks or blanks", marked == "**a** `b`\n\n# c" && n4 == 3, got="\{marked} \{n4}")
   let (cut, n2) = cut_text(long, 3000)
   check("cut long", char_count(cut) == 3000 && n2 == 4000, got="\{char_count(cut)} of \{n2}")
   let (emoji, n3) = cut_text("😀😀😀", 2)

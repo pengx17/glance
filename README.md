@@ -65,7 +65,7 @@ All settings live in `%APPDATA%\Glance\config.json`. Tray menu → **编辑配�
 
 - `provider` can be `google`, `deepseek` or `openai`.
 - `api_key` holds a key typed into the settings; `api_key_env` names the environment variable read when it's empty.
-- Other keys: `base_url`, `max_chars` (default 3000), `cache` (default `true`), and `fallback` (`"mymemory"`, or `""` for none).
+- Other keys: `base_url`, `max_chars` (default 20000, counting words only, not blanks or Markdown marks; Google stops at 5000), `cache` (default `true`), and `fallback` (`"mymemory"`, or `""` for none).
 
 ## How it reads the selection
 

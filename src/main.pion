@@ -297,8 +297,8 @@ fn meta_of(src : String, target : String, p : String, cached : Bool) -> String {
 
 fn cut_note(total : Int) -> String {
   let c = config.v
-  if total > c.max_chars {
-    "原文共 \{total} 字，只翻译了前 \{c.max_chars} 字。"
+  if total > char_limit(c) {
+    "原文共 \{total} 字，只翻译了前 \{char_limit(c)} 字。"
   } else {
     ""
   }
@@ -331,7 +331,7 @@ fn translate_words(x : Int, y : Int, raw : String, how : String) -> Unit {
     notice(x, y, "没有可翻译的文字。")
     return
   }
-  let (text, total) = cut_text(cleaned, c.max_chars)
+  let (text, total) = cut_text(cleaned, char_limit(c))
   let target = choose_target(c, text)
   let p = c.provider
   let key = cache_key(c, p, target, text)

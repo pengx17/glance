@@ -65,7 +65,7 @@ powershell -ExecutionPolicy Bypass -File scripts\uninstall.ps1   # 加 -Purge �
 
 - `provider` 可以填 `google`、`deepseek` 或 `openai`。
 - `api_key` 是在设置里填的 key；它为空时，读 `api_key_env` 指定的环境变量。
-- 其他选项：`base_url`；`max_chars`（默认 3000）；`cache`（默认 `true`）；`fallback`（`"mymemory"`，填 `""` 就不用）。
+- 其他选项：`base_url`；`max_chars`（默认 20000，只算文字，不算空白和 Markdown 标记；Google 最多 5000）；`cache`（默认 `true`）；`fallback`（`"mymemory"`，填 `""` 就不用）。
 
 ## 怎么读取选中的文字
 
