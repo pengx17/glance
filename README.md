@@ -23,6 +23,7 @@ Select text anywhere on Windows, press **Ctrl+Alt+T**, and a small translation c
 | Move the card | Drag it |
 | Copy the translation | **复制** (Copy) at the top right (appears when the translation is complete) |
 | Translate copied text | Tray menu → **翻译剪贴板中的文字** (translate clipboard) |
+| See the last translation again | Press the shortcut with nothing selected |
 
 Foreign text is translated into Simplified Chinese. Chinese text is translated into English.
 

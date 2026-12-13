@@ -263,6 +263,12 @@ fn grabbed(o : collections::OrderedMap[String, codec::Json], bytes : Option[Byte
   if id <= dismissed_upto.v || how == "busy" {
     return
   }
+  if shows_last(how, why, words, last_shown.v is Some(_)) && last_shown.v is Some(l) {
+    job.v = None
+    show_card(0, l.0, l.1, l.2, l.3)
+    popup_show(x, y)
+    return
+  }
   match how {
     "password" => notice(x, y, "这是密码输入框，Glance 不读取其中的文字。")
     "uia" | "clipboard" => translate_words(x, y, words, how)
@@ -429,8 +435,22 @@ fn answered(o : collections::OrderedMap[String, codec::Json], body : String) -> 
 }
 
 fn show_translation(x : Int, y : Int, text : String, total : Int, src : String, target : String, p : String, translation : String, cached : Bool, typed~ : Bool = false) -> Unit {
-  show_card(0, md_plain(text), translation, meta_of(src, target, p, cached), cut_note(total), typed=typed)
+  let shown = (md_plain(text), translation, meta_of(src, target, p, cached), cut_note(total))
+  last_shown.v = Some(shown)
+  show_card(0, shown.0, shown.1, shown.2, shown.3, typed=typed)
   popup_show(x, y)
+}
+
+// Nothing read where something could have been (no selection, keys still held, the clipboard busy): the last result
+// shown again. A password field, an elevated program or a terminal without UIA keep their notices.
+fn shows_last(how : String, why : String, words : String, has_last : Bool) -> Bool {
+  if !has_last || how == "password" || how == "busy" {
+    return false
+  }
+  if how == "uia" || how == "clipboard" {
+    return clean_text(words) == ""
+  }
+  why != "elevated" && why != "terminal-without-uia"
 }
 
 // ---- the icon's menu ----

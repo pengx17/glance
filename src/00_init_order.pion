@@ -32,6 +32,7 @@ let http_seq : signals::Ref[Int] = signals::ref_new(0)
 
 // origin: main.mbt:179:1:33:45
 let dismissed_upto : signals::Ref[Int] = signals::ref_new(0)
+let last_shown : signals::Ref[Option[(String, String, String, String)]] = signals::ref_new(Option::None)
 
 // origin: popup.mbt:23:1:41:41
 let pop_src : signals::Signal[String] = signals::signal("")
