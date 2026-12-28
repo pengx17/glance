@@ -1,8 +1,8 @@
-import "signals"
-import "utf16"
+import "hostapi"
 import "motion"
 import "signals"
 import "ui"
+import "utf16"
 import "view"
 
 extern "C" fn c_gl_window_center(wid : Int, w : Int, h : Int) -> Unit = "gl_window_center"
@@ -61,7 +61,13 @@ let set_muted : Int64 = 0xA3A9B4FFL
 
 let set_ground : Int64 = 0x17181CFFL
 
+let set_ground_acrylic : Int64 = 0x181A1FC4L
+
 let set_card : Int64 = 0x222429FFL
+
+let set_card_acrylic : Int64 = 0x24272EC4L
+
+let settings_backed : signals::Ref[Bool] = signals::ref_new(false)
 
 let set_accent : Int64 = 0x2F9BFFFFL
 
@@ -209,6 +215,9 @@ fn settings_closed() -> Unit {
 fn settings_window(root : view::View) -> Unit {
   key_trouble.set("")
   cache_note.set("")
+  let backed = hostapi::set_window_backdrop(hostapi::WindowBackdrop::Acrylic)
+  settings_backed.v = backed
+  log("settings: \{if backed { "invar acrylic behind it" } else { "plain ground" }}")
   let k = fn(code : Int, action : String, mods : Int) -> view::Binding {
     view::Binding::{ keys: [view::Stroke::{ code: code, mods: mods }], action: action, when: view::KeyWhen::Always }
   }
@@ -225,7 +234,7 @@ fn settings_window(root : view::View) -> Unit {
     true
   })
   let _ = root.box(fn(w) {
-    let _ = w.over(view::Live::Is(true)).ground(view::Live::Is(set_ground)).row(view::Live::Is(true))
+    let _ = w.over(view::Live::Is(true)).ground(view::Live::Is(if backed { set_ground_acrylic } else { set_ground })).row(view::Live::Is(true))
     let _ = w.box(fn(side) {
       let _ = side
       .width(view::Live::Is(Some(132.0)))
@@ -497,7 +506,7 @@ fn set_group(parent : view::View, title : String, make : (view::View) -> Unit) -
     }
     let _ = g.box(fn(card) {
       let _ = card
-      .ground(view::Live::Is(set_card))
+      .ground(view::Live::Is(if settings_backed.v { set_card_acrylic } else { set_card }))
       .radius(view::Live::Is(10.0))
       .edge(view::Live::Is((1.0, 0xFFFFFF1CL)))
       .padding(view::Live::Is((12.0, 2.0, 12.0, 2.0)))

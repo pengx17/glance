@@ -203,12 +203,6 @@ fn gl_hotkey(mods : Int, vk : Int) -> Int {
   unsafe { c_gl_hotkey(mods, vk) }
 }
 
-extern "C" fn c_gl_next_clear() -> Unit = "gl_next_clear"
-
-fn gl_next_clear() -> Unit {
-  unsafe { c_gl_next_clear() }
-}
-
 extern "C" fn c_gl_popup_own(wid : Int) -> Int = "gl_popup_own"
 
 fn gl_popup_own(wid : Int) -> Int {
@@ -245,9 +239,9 @@ fn gl_monitor_at(x : Int, y : Int) -> Bytes {
   unsafe { mb_take(c_gl_monitor_at(x, y)) }
 }
 
-extern "C" fn c_gl_popup_place(x : Int, y : Int, w : Int, h : Int, l : Int, t : Int, r : Int, b : Int) -> Unit = "gl_popup_place"
+extern "C" fn c_gl_popup_place(x : Int, y : Int, w : Int, h : Int, l : Int, t : Int, r : Int, b : Int) -> Int = "gl_popup_place"
 
-fn gl_popup_place(x : Int, y : Int, w : Int, h : Int, l : Int, t : Int, r : Int, b : Int) -> Unit {
+fn gl_popup_place(x : Int, y : Int, w : Int, h : Int, l : Int, t : Int, r : Int, b : Int) -> Int {
   unsafe { c_gl_popup_place(x, y, w, h, l, t, r, b) }
 }
 

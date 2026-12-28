@@ -109,11 +109,37 @@ let pop_full : signals::Ref[String] = signals::ref_new("")
 // origin: popup.mbt:343:1:35:54
 let pop_card : signals::Ref[Option[view::View]] = signals::ref_new(Option::None)
 
-// origin: popup.mbt:346:1:23:23
 let card_w : Double = 320.0
 
-// origin: popup.mbt:350:1:47:47
-let halo : (Double, Double, Double, Double) = (0.0, 0.0, 0.0, 0.0)
+let card_r : Double = 8.0
+
+let halo : (Double, Double, Double, Double) = (18.0, 14.0, 18.0, 24.0)
+
+let card_acrylic_tint : Int64 = 0x2C2F35C8L
+
+let card_solid_ground : Int64 = 0x2B2E33FFL
+
+let card_edge_color : Int64 = 0xFFFFFF24L
+
+let card_shadow : (Double, Double, Int64) = (6.0, 3.0, 0x00000060L)
+
+let pop_frame : signals::Ref[Option[view::View]] = signals::ref_new(Option::None)
+
+let pop_wid : signals::Ref[Int] = signals::ref_new(0)
+
+let pop_backed : signals::Signal[Bool] = signals::signal(false)
+
+let pop_backdrop_rect : signals::Ref[(Double, Double, Double, Double, Double)] = signals::ref_new((0.0, 0.0, 0.0, 0.0, 0.0))
+
+let pop_backdrop_tried : signals::Ref[Bool] = signals::ref_new(false)
+
+let pop_backdrop_logged : signals::Ref[Bool] = signals::ref_new(false)
+
+let pop_hit_rect : signals::Ref[(Double, Double, Double, Double)] = signals::ref_new((0.0, 0.0, 0.0, 0.0))
+
+let pop_size_anim : signals::Signal[(Int, Double, Double, Bool)] = signals::signal((0, 0.0, 0.0, false))
+
+let placed_h : signals::Ref[Double] = signals::ref_new(0.0)
 
 // origin: popup.mbt:354:1:24:24
 let ink_main : Int64 = 0xF7F8FAFFL

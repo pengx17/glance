@@ -304,36 +304,137 @@ fn pop_animate(kind : Int) -> Unit {
 // moved to 00_init_order.pion: theme_kept
 
 fn popup_window(root : view::View) -> Unit {
+  pop_wid.v = ui::current_window_id()
   root.box(fn(room) {
     room.over(view::Live::Is(true)).padding(view::Live::Is(halo)).lines_up(view::Live::Is(Some(.Start))).lies_along(view::Live::Is(.Start)) |> ignore
-    room.box(fn(card) { card_of(card) }) |> ignore
+    room.box(fn(frame) { card_of(frame) }) |> ignore
   })
   |> ignore
   gl_post_built()
 }
 
-fn card_of(card : view::View) -> Unit {
-  pop_card.v = Some(card)
+fn f_abs(x : Double) -> Double {
+  if x < 0.0 { -x } else { x }
+}
+
+fn rect_close(a : (Double, Double, Double, Double, Double), b : (Double, Double, Double, Double, Double)) -> Bool {
+  f_abs(a.0 - b.0) < 0.05 &&
+  f_abs(a.1 - b.1) < 0.05 &&
+  f_abs(a.2 - b.2) < 0.05 &&
+  f_abs(a.3 - b.3) < 0.05 &&
+  f_abs(a.4 - b.4) < 0.05
+}
+
+fn sync_popup_backdrop(x : Double, y : Double, w : Double, h : Double, r : Double, hit_on : Bool) -> Unit {
+  let wid = pop_wid.v
+  let want = (x, y, w, h, r)
+  if !pop_backdrop_tried.v || !rect_close(want, pop_backdrop_rect.v) {
+    let ok = hostapi::set_window_backdrop_rect(x, y, w, h, r)
+    pop_backdrop_tried.v = true
+    if ok {
+      pop_backdrop_rect.v = want
+    } else {
+      pop_backdrop_rect.v = (0.0, 0.0, 0.0, 0.0, 0.0)
+    }
+    if pop_backed.untracked() != ok {
+      pop_backed.set(ok)
+    }
+    if !pop_backdrop_logged.v {
+      pop_backdrop_logged.v = true
+      log("popup: \{if ok { "invar acrylic behind it" } else { "no acrylic (solid fallback)" }}")
+    }
+  }
+  if wid > 0 {
+    let hit = if hit_on { (x, y, w, h) } else { (0.0, 0.0, 0.0, 0.0) }
+    if hit != pop_hit_rect.v {
+      pop_hit_rect.v = hit
+      if hit_on {
+        ui::window_set_hit_rects(wid, [hit])
+      } else {
+        ui::window_set_hit_rects(wid, [])
+      }
+    }
+  }
+}
+
+fn clear_popup_backdrop() -> Unit {
+  let wid = pop_wid.v
+  if wid > 0 && pop_hit_rect.v != (0.0, 0.0, 0.0, 0.0) {
+    pop_hit_rect.v = (0.0, 0.0, 0.0, 0.0)
+    ui::window_set_hit_rects(wid, [])
+  }
+  if pop_backdrop_rect.v != (0.0, 0.0, 0.0, 0.0, 0.0) && hostapi::window_current() == wid {
+    pop_backdrop_rect.v = (0.0, 0.0, 0.0, 0.0, 0.0)
+    hostapi::set_window_backdrop_rect(0.0, 0.0, 0.0, 0.0, 0.0) |> ignore
+  }
+}
+
+fn card_of(frame : view::View) -> Unit {
+  let wid = ui::current_window_id()
+  pop_frame.v = Some(frame)
   let shown = motion::NodeWay::new(0.0)
-  card.reacts(fn() { pop_anim.get() }, at_start=false, fn(a) {
-    let (_, kind) = a
+  let rise = motion::NodeWay::new(0.0)
+  let vis_h = motion::NodeWay::new(0.0)
+  let grow_dy = motion::NodeWay::new(0.0)
+  let anim_applied = signals::ref_new(0)
+  let size_applied = signals::ref_new(0)
+  let apply_anim = fn() {
+    let (seq, kind) = pop_anim.untracked()
+    if seq == anim_applied.v {
+      return
+    }
+    anim_applied.v = seq
     if kind == 1 {
-      shown.go(card, 1.0, motion::tween(170.0, ease=.Out))
+      shown.go(frame, 1.0, motion::tween(170.0, ease=.Out))
+      rise.go(frame, 1.0, motion::tween(160.0, ease=.Out))
     } else if kind == 2 {
-      shown.go(card, 0.0, motion::tween(110.0, ease=.Out))
-      card.at_moment(card.cause_at() + 120.0, fn() { if pop_anim.untracked().1 == 2 { gl_popup_hide() } }, later=true)
+      shown.go(frame, 0.0, motion::tween(110.0, ease=.Out))
+      frame.at_moment(frame.cause_at() + 120.0, fn() {
+        if pop_anim.untracked().1 == 2 {
+          clear_popup_backdrop()
+          gl_popup_hide()
+        }
+      }, later=true)
       |> ignore
     } else {
       shown.put(0.0)
+      rise.put(0.0)
     }
-  })
-  card
+  }
+  let apply_size = fn() {
+    let (seq, target_h, shift_y, animate) = pop_size_anim.untracked()
+    if seq == size_applied.v {
+      return
+    }
+    size_applied.v = seq
+    if animate && vis_h.shown(frame) > 0.0 {
+      vis_h.go(frame, target_h, motion::tween(150.0, ease=.Out))
+      if shift_y != 0.0 {
+        grow_dy.put(grow_dy.shown(frame) + shift_y)
+        grow_dy.go(frame, 0.0, motion::tween(150.0, ease=.Out))
+      }
+    } else {
+      vis_h.put(target_h)
+      grow_dy.put(0.0)
+    }
+  }
+  frame.reacts(fn() { pop_anim.get() }, at_start=false, fn(_) { apply_anim() })
+  frame.reacts(fn() { pop_size_anim.get() }, at_start=false, fn(_) { apply_size() })
+  // HostBackdropBrush sits on the lower DComp target at alpha 1.0; keep the glass card opaque while fading inner content.
+  frame
   .width(view::Live::Is(Some(card_w)))
+  .height(view::Live::By(fn() {
+    let h = vis_h.shown(frame)
+    if h > 0.0 { Some(h) } else { None }
+  }))
   .shrink(view::Live::Is(0.0))
-  .padding(view::Live::Is((12.0, 7.0, 12.0, 10.0)))
-  .gap(view::Live::Is(4.0))
-  .alpha(view::Live::By(fn() { shown.shown(card) }))
-  .drawn_off(view::Live::By(fn() { (0.0, 8.0 * (1.0 - shown.shown(card))) }))
+  .radius(view::Live::Is(card_r))
+  .clips(view::Live::Is(true))
+  .ground(view::Live::By(fn() { if pop_backed.get() { card_acrylic_tint } else { card_solid_ground } }))
+  .edge(view::Live::Is((1.0, card_edge_color)))
+  .shadow(view::Live::Is(card_shadow))
+  .shadow_outside(view::Live::Is(true))
+  .drawn_off(view::Live::By(fn() { (0.0, 4.0 * (1.0 - rise.shown(frame)) + grow_dy.shown(frame)) }))
   .on_drag(fn(d) {
     match d.kind {
       Down => gl_drag_begin()
@@ -342,7 +443,46 @@ fn card_of(card : view::View) -> Unit {
     }
   })
   |> ignore
-  card_words(card)
+  frame.box(fn(content) {
+    pop_card.v = Some(content)
+    content
+    .width(view::Live::Is(Some(card_w)))
+    .shrink(view::Live::Is(0.0))
+    .padding(view::Live::Is((12.0, 7.0, 12.0, 10.0)))
+    .gap(view::Live::Is(4.0))
+    .alpha(view::Live::By(fn() { shown.shown(frame) }))
+    .drawn_off(view::Live::By(fn() { (0.0, 4.0 * (1.0 - shown.shown(frame))) }))
+    |> ignore
+    card_words(content)
+  })
+  |> ignore
+  let hook = ui::on_before_frame(fn() {
+    if ui::current_window_id() != wid {
+      return
+    }
+    apply_anim()
+    apply_size()
+    let leaving = pop_anim.untracked().1 == 2
+    if !pop_up.v && !leaving {
+      clear_popup_backdrop()
+      return
+    }
+    let h_way = vis_h.shown(frame)
+    let h = if h_way > 0.0 {
+      h_way
+    } else {
+      match pop_card.v {
+        Some(c) => c.laid_size().1.ceil()
+        None => 0.0
+      }
+    }
+    if !(h > 0.0) {
+      return
+    }
+    let dy = 4.0 * (1.0 - rise.shown(frame)) + grow_dy.shown(frame)
+    sync_popup_backdrop(halo.0, halo.1 + dy, card_w, h, card_r, pop_up.v)
+  })
+  frame.owns(fn() { ui::remove_before_frame(hook) }) |> ignore
 }
 
 fn card_words(card : view::View) -> Unit {
@@ -589,11 +729,11 @@ fn copy_button(parent : view::View) -> Unit {
     .on_press(copy_translation)
     .ground(view::Live::By(fn() {
       if b.pressed() {
-        0x555A67FFL
+        0xFFFFFF34L
       } else if b.pointed() {
-        0x494E5AFFL
+        0xFFFFFF26L
       } else {
-        0x3C404AFFL
+        0xFFFFFF18L
       }
     }))
     |> ignore
@@ -662,15 +802,14 @@ fn own_popup() -> Unit {
   if popup_owned.v {
     return
   }
-  gl_next_clear()
-  let wid = ui::window_open_here("popup")
+  let wid = ui::window_open_here(
+    "{\"role\":\"popup\",\"panel\":true,\"clear\":true,\"noActivate\":true,\"keepWarm\":true,\"w\":320,\"h\":160}"
+  )
   if wid <= 0 {
     return
   }
-  let own = gl_popup_own(wid)
-  if own > 0 {
+  if gl_popup_own(wid) > 0 {
     popup_owned.v = true
-    log("popup: \{if own == 1 { "acrylic behind it" } else { "no acrylic (plain)" }}")
   }
 }
 
@@ -684,18 +823,20 @@ fn popup_show(ax : Int, ay : Int) -> Unit {
   if m.length() < 5 {
     return
   }
-  // (no taller than three fifths of the monitor's work area, 440 points at the most: its translation scrolled past)
   let tall = (m[3] - m[1]).to_double() / ((if m[4] > 0 { m[4] } else { 96 }).to_double() / 96.0) * 0.6
   card_most.set(if tall < 440.0 { tall } else { 440.0 })
   let fit = fit_heights()
-  let (w, h) = match pop_card.v {
+  let (w, h_raw) = match pop_card.v {
     Some(c) => c.laid_size()
     None => (card_w, 120.0)
   }
+  let h = h_raw.ceil()
   placed_at.v = (ax, ay)
-  placed_size.v = (w, h)
-  // (up already, as its words come: kept on the side of the pointer it was first put on)
-  let side = if pop_up.v { placed_side.v } else { 0 }
+  placed_size.v = (w, h_raw)
+  let was_up = pop_up.v
+  let prev_h = placed_h.v
+  placed_h.v = h
+  let side = if was_up { placed_side.v } else { 0 }
   let (x, y, pw, ph) = place_popup(ax, ay, w, h, m[0], m[1], m[2], m[3], m[4], side=side)
   if side == 0 {
     placed_side.v = if y >= ay { 1 } else { 2 }
@@ -706,14 +847,18 @@ fn popup_show(ax : Int, ay : Int) -> Unit {
   let t = (ht * k).round().to_int()
   let r = (hr * k).round().to_int()
   let b = (hb * k).round().to_int()
-  // (out of sight till its window is uncovered, {"do":"shown"}: it comes in from there; already up, it stays)
-  if pop_up.v {
-    pop_animate(1)
-  } else {
+  if !was_up {
+    pop_backdrop_tried.v = false
     pop_animate(0)
+  } else {
+    pop_animate(1)
   }
   pop_up.v = true
-  gl_popup_place(x - l, y - t, pw + l + r, ph + t + b, l, t, r, b)
+  let dy_px = gl_popup_place(x - l, y - t, pw + l + r, ph + t + b, l, t, r, b)
+  let shift_y = dy_px.to_double() / k
+  let (sn, _, _, _) = pop_size_anim.untracked()
+  let grow = was_up && h > prev_h
+  pop_size_anim.set((sn + 1, h, if grow { shift_y } else { 0.0 }, grow))
   hostapi::request_frame()
   log("popup: card \{w.round().to_int()}x\{h.round().to_int()} pt at dpi \{m[4]}, placed \{x},\{y} \{pw}x\{ph}; \{fit}; \{text_of(gl_popup_state())}")
 }
