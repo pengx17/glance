@@ -5,17 +5,41 @@ import "signals"
 import "ui"
 import "view"
 
-extern "C" fn gl_window_center(wid : Int, w : Int, h : Int) -> Unit = "gl_window_center"
+extern "C" fn c_gl_window_center(wid : Int, w : Int, h : Int) -> Unit = "gl_window_center"
 
-extern "C" fn gl_window_front(wid : Int) -> Int = "gl_window_front"
+fn gl_window_center(wid : Int, w : Int, h : Int) -> Unit {
+  unsafe { c_gl_window_center(wid, w, h) }
+}
 
-extern "C" fn gl_key_record(on : Int) -> Int = "gl_key_record"
+extern "C" fn c_gl_window_front(wid : Int) -> Int = "gl_window_front"
 
-extern "C" fn gl_post_settings() -> Unit = "gl_post_settings"
+fn gl_window_front(wid : Int) -> Int {
+  unsafe { c_gl_window_front(wid) }
+}
 
-extern "C" fn gl_test_run() -> Int = "gl_test_run"
+extern "C" fn c_gl_key_record(on : Int) -> Int = "gl_key_record"
 
-extern "C" fn gl_next_quiet() -> Unit = "gl_next_quiet"
+fn gl_key_record(on : Int) -> Int {
+  unsafe { c_gl_key_record(on) }
+}
+
+extern "C" fn c_gl_post_settings() -> Unit = "gl_post_settings"
+
+fn gl_post_settings() -> Unit {
+  unsafe { c_gl_post_settings() }
+}
+
+extern "C" fn c_gl_test_run() -> Int = "gl_test_run"
+
+fn gl_test_run() -> Int {
+  unsafe { c_gl_test_run() }
+}
+
+extern "C" fn c_gl_next_quiet() -> Unit = "gl_next_quiet"
+
+fn gl_next_quiet() -> Unit {
+  unsafe { c_gl_next_quiet() }
+}
 
 let settings_wid : signals::Ref[Int] = signals::ref_new(0)
 
