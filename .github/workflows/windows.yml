@@ -1,5 +1,5 @@
 name: Windows package
-# glance.exe: built with scripts/build.ps1 by a pionc bootstrapped from the pion commit pinned below (PinShot's pins:
+# glance.exe: built with scripts/build.ps1 by a pionc from the pion commit pinned below (invar's CI pin:
 # invar and pion move together), kept as the run's artifact.
 on:
   workflow_dispatch:
@@ -11,6 +11,7 @@ on:
       - 'native/**'
       - 'assets/**'
       - 'pion.toml'
+      - 'pion.lock'
       - 'scripts/build.ps1'
       - '.github/workflows/windows.yml'
   pull_request:
@@ -19,10 +20,15 @@ on:
       - 'native/**'
       - 'assets/**'
       - 'pion.toml'
+      - 'pion.lock'
       - 'scripts/build.ps1'
       - '.github/workflows/windows.yml'
 permissions:
   contents: read
+env:
+  PION_SHA: b50e85852ecb57100de0e6ab2409bd8c8ebbb797
+  PION_TOOLCHAIN_SHA256: |
+    windows-x86_64 4ac029d648f1e59ebccb98fc84cfc49abc4076d05d3665771376fbe14960ae72
 jobs:
   package:
     # (Visual Studio 2022's headers and libraries, as the releases made by hand were built with)
@@ -38,27 +44,40 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: AFK-surf/invar
-          ref: e5fefc0db3153e5c835f005e5dea869b0bd1992f
+          ref: 8e6795d1e49fcac5c634358382f823e5d27d75f7
           path: invar
 
+      - name: Fetch the prebuilt Pion toolchain
+        id: pion
+        timeout-minutes: 2
+        uses: AFK-surf/pion/.github/actions/setup-pion@b50e85852ecb57100de0e6ab2409bd8c8ebbb797
+        with:
+          mode: fetch
+          pion-rev: ${{ env.PION_SHA }}
+          toolchain-sha256: ${{ env.PION_TOOLCHAIN_SHA256 }}
+          self-test: version
+          add-to-path: false
+
       - name: Checkout pion
+        if: steps.pion.outputs.toolchain-hit != 'true'
         uses: actions/checkout@v4
         with:
           repository: AFK-surf/pion
-          ref: 413204a153e1511a0d34b83ef392b3a3889d9fbf
+          ref: ${{ env.PION_SHA }}
           path: pion
 
       - name: Cache pion toolchain
         id: pion-cache
+        if: steps.pion.outputs.toolchain-hit != 'true'
         uses: actions/cache@v4
         with:
           path: |
             pion/out/pionc_release.exe
             pion/out/qbe.exe
-          key: pion-windows-x86_64-413204a153e1511a0d34b83ef392b3a3889d9fbf
+          key: pion-windows-x86_64-${{ env.PION_SHA }}
 
       - name: Set up MSYS2 (pionc's bootstrap)
-        if: steps.pion-cache.outputs.cache-hit != 'true'
+        if: steps.pion.outputs.toolchain-hit != 'true' && steps.pion-cache.outputs.cache-hit != 'true'
         uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
@@ -70,21 +89,31 @@ jobs:
             diffutils
 
       - name: Bootstrap pionc
-        if: steps.pion-cache.outputs.cache-hit != 'true'
+        if: steps.pion.outputs.toolchain-hit != 'true' && steps.pion-cache.outputs.cache-hit != 'true'
         shell: msys2 {0}
         run: sh pion/scripts/build-release.sh
+
+      - name: Use the toolchain
+        shell: bash
+        env:
+          FETCHED: ${{ steps.pion.outputs.toolchain-dir }}
+        run: |
+          if [ "${{ steps.pion.outputs.toolchain-hit }}" = true ]; then
+            { echo "PIONC=$FETCHED\bin\pionc.exe"; echo "PION_QBE=$FETCHED\bin\qbe.exe"; } >> "$GITHUB_ENV"
+            echo "pionc: prebuilt ($FETCHED)"
+          else
+            { echo "PIONC=$GITHUB_WORKSPACE\pion\out\pionc_release.exe"; echo "PION_QBE=$GITHUB_WORKSPACE\pion\out\qbe.exe"; } >> "$GITHUB_ENV"
+            echo "pionc: bootstrapped (${{ steps.pion.outputs.miss-reason }})"
+          fi
 
       # (WebView2's header and static loader, which Invar's Windows host is built with)
       - name: Fetch the WebView2 SDK
         shell: bash
         run: sh invar/packages/host/tools/fetch-webview2.sh
 
-      # (the runtime, runtime/pion_rt.c, is compiled for MSVC's ABI by pionc itself from the pion checkout beside it)
+      # (the runtime, runtime/pion_rt.c, is compiled for MSVC's ABI by pionc itself from the sources beside it)
       - name: Build glance.exe
         shell: pwsh
-        env:
-          PIONC: ${{ github.workspace }}\pion\out\pionc_release.exe
-          PION_QBE: ${{ github.workspace }}\pion\out\qbe.exe
         run: |
           .\glance\scripts\build.ps1
           $p = Start-Process -FilePath glance\out\Release\glance.exe -ArgumentList "--selftest" -NoNewWindow -Wait -PassThru -RedirectStandardOutput selftest.txt

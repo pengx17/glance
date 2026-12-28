@@ -54,6 +54,8 @@ pub fn main(_world : World) -> Int {
     told(json, bytes)
     true
   })
+  // Window 0 stays hidden; drain unused system messages (e.g. display_changed) so they never queue ahead of "gl".
+  ui::on_message_said(hostapi::system_channel, fn(_, _) { true })
   ui::when_window_closed(fn(wid) {
     if wid > 0 && wid == settings_wid.v {
       settings_closed()
