@@ -113,15 +113,15 @@ let card_w : Double = 320.0
 
 let card_r : Double = 8.0
 
-let halo : (Double, Double, Double, Double) = (18.0, 14.0, 18.0, 24.0)
+let halo : (Double, Double, Double, Double) = (20.0, 16.0, 20.0, 26.0)
 
-let card_acrylic_tint : Int64 = 0x2C2F35C8L
+let card_acrylic_tint : Int64 = 0x25282ED0L
 
-let card_solid_ground : Int64 = 0x2B2E33FFL
+let card_solid_ground : Int64 = 0x282B30FFL
 
-let card_edge_color : Int64 = 0xFFFFFF24L
+let card_edge_color : Int64 = 0xFFFFFF26L
 
-let card_shadow : (Double, Double, Int64) = (6.0, 3.0, 0x00000060L)
+let card_shadow : (Double, Double, Int64) = (7.0, 3.0, 0x0000006EL)
 
 let pop_frame : signals::Ref[Option[view::View]] = signals::ref_new(Option::None)
 
@@ -148,10 +148,10 @@ let ink_main : Int64 = 0xF7F8FAFFL
 let ink_soft : Int64 = 0xD9DDE4FFL
 
 // origin: popup.mbt:360:1:25:25
-let ink_muted : Int64 = 0xAAB0BBFFL
+let ink_muted : Int64 = 0xBAC0CBFFL
 
 // origin: popup.mbt:363:1:25:25
-let ink_faint : Int64 = 0x949BA7FFL
+let ink_faint : Int64 = 0xA6ADB9FFL
 
 // origin: popup.mbt:366:1:24:24
 let ink_warn : Int64 = 0xF2C47CFFL
