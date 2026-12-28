@@ -1,5 +1,5 @@
 param(
-  [string]$Version = "0.1.0"
+  [string]$Version = "0.2.0"
 )
 # A portable zip of the Release build: glance.exe, README.md and the uninstall script, in out\dist\Glance-<Version>-win-x64.zip.
 # Not signed (no Authenticode certificate yet: SmartScreen warns on first run), no installer, no updater.

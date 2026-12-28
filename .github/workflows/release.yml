@@ -1,0 +1,65 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify tag matches app version
+        run: |
+          ver=$(sed -n 's/^let app_version : String = "\(.*\)"$/\1/p' src/main.pion)
+          toml_ver=$(sed -n 's/^version = "\(.*\)"$/\1/p' pion.toml)
+          if [ "v$ver" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME != app_version $ver (src/main.pion)"
+            exit 1
+          fi
+          if [ "$toml_ver" != "$ver" ]; then
+            echo "::error::pion.toml version $toml_ver != app_version $ver"
+            exit 1
+          fi
+
+  windows:
+    needs: version
+    uses: ./.github/workflows/windows.yml
+
+  release:
+    needs: [windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Glance-windows
+          path: assets
+      - name: Package portable zip and checksums
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          zip_name="Glance-${ver}-win-x64.zip"
+          mkdir -p stage/Glance
+          cp assets/glance.exe README.md README.zh-CN.md scripts/uninstall.ps1 stage/Glance/
+          (cd stage && zip -r "../assets/${zip_name}" Glance)
+          (cd assets && sha256sum glance.exe "${zip_name}" > SHA256SUMS.txt)
+          cat assets/SHA256SUMS.txt
+          echo "ZIP_NAME=${zip_name}" >> "$GITHUB_ENV"
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          files=(assets/glance.exe "assets/${ZIP_NAME}" assets/SHA256SUMS.txt)
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "Glance $GITHUB_REF_NAME" --generate-notes "${files[@]}"
+          fi

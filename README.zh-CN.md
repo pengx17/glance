@@ -12,7 +12,7 @@ Windows 上的划词翻译：在任意程序里选中文字，按 **Ctrl+Alt+T**
 - **不抢焦点**：原程序的光标、选区和输入法都不受影响。按 `Esc` 或点卡片外面就会关掉。
 - **保留格式**：从浏览器、Word 等复制时会带 HTML 的程序里选中内容，段落、列表、标题和代码都会保留，卡片也按这些格式排版。
 - **翻译服务**：Google（默认，不用 key）、DeepSeek、OpenAI。DeepSeek 和 OpenAI 用流式输出，也可以接任何兼容 OpenAI 接口的服务。
-- **轻量**：单个原生 exe，约 5 MB，空闲时不占 CPU。
+- **轻量原生**：单个 Windows x64 原生 exe，Win11 亚克力毛玻璃（`HostBackdropBrush`），空闲时不占 CPU。
 
 ## 用法
 
@@ -29,7 +29,9 @@ Windows 上的划词翻译：在任意程序里选中文字，按 **Ctrl+Alt+T**
 
 ## 安装
 
-目前还没有现成的下载包。先[自己编译](#编译)，然后运行：
+直接到 [GitHub Releases](https://github.com/pengx17/glance/releases/latest) 下载 `glance.exe`（或绿色压缩包 `Glance-<版本>-win-x64.zip`）双击即可运行，无需安装。
+
+也可以从源码编译后安装到 `%LOCALAPPDATA%\Programs\Glance` 并创建开始菜单快捷方式：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1     # 装到 %LOCALAPPDATA%\Programs\Glance
@@ -45,7 +47,6 @@ powershell -ExecutionPolicy Bypass -File scripts\uninstall.ps1   # 加 -Purge �
 | 常规 | 快捷键（点一下框，再按新的组合键）、开机时启动、译成哪种语言、原文已是目标语言时译成哪种语言、最多翻译字数 |
 | 翻译服务 | Google、DeepSeek 或 OpenAI；Google 失败时改用 MyMemory；DeepSeek 和 OpenAI 的 API key、接口地址（`base_url`）和模型，兼容 OpenAI 接口的服务都能用 |
 | 缓存 | 打开或关闭本机译文缓存，清空缓存 |
-| 高级 | 打开 `config.json` 或数据目录 |
 
 **API key**：直接填在设置里；也可以不填，改设环境变量，比如 `setx DEEPSEEK_API_KEY "sk-..."`。设置里会显示当前用的是哪一个。环境变量每次请求都会重新读取，改完不用重启。
 

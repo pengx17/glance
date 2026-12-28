@@ -12,7 +12,7 @@ Select text anywhere on Windows, press **Ctrl+Alt+T**, and a small translation c
 - **Never steals focus**: your caret, selection and IME stay where they were. Press `Esc` or click elsewhere to close it.
 - **Keeps the shape of what you selected**: paragraphs, lists, headings and code come through from browsers, Word and other apps that copy HTML, and the card lays them out the same way.
 - **Translation services**: Google (default, no key needed), DeepSeek, or OpenAI. DeepSeek and OpenAI stream the result, and any OpenAI-compatible endpoint works too.
-- **Small and light**: a single native exe of about 5 MB that uses no CPU while idle.
+- **Small and light**: a single native Windows x64 exe with native Win11 Acrylic glass (`HostBackdropBrush`) that uses no CPU while idle.
 
 ## Usage
 
@@ -29,7 +29,9 @@ Foreign text is translated into Simplified Chinese. Chinese text is translated i
 
 ## Install
 
-There is no prebuilt download yet. [Build it](#build), then run:
+Download `glance.exe` (or the portable zip `Glance-<version>-win-x64.zip`) from the [latest GitHub Release](https://github.com/pengx17/glance/releases/latest) and run `glance.exe` directly — no installation required.
+
+Or build from source and install into `%LOCALAPPDATA%\Programs\Glance` with a Start menu shortcut:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1     # installs to %LOCALAPPDATA%\Programs\Glance
@@ -45,7 +47,6 @@ The interface is in Chinese. Tray menu → **设置…** (Settings) opens the se
 | 常规 (General) | Shortcut (click the box and press the new combination), start at login, target language, the language to use when the text is already in the target language, and the maximum length translated |
 | 翻译服务 (Services) | Google, DeepSeek or OpenAI; the MyMemory fallback for Google; and, for DeepSeek and OpenAI, the API key, endpoint (`base_url`) and model. Any OpenAI-compatible service works |
 | 缓存 (Cache) | Turn the local translation cache on or off, and clear it |
-| 高级 (Advanced) | Open `config.json` or the data folder |
 
 **API keys**: type one into the settings, or leave it empty and set an environment variable such as `setx DEEPSEEK_API_KEY "sk-..."`. The settings show which one is in use. Glance reads the variable on every request, so you don't need to restart it.
 
